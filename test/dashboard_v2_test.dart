@@ -1,0 +1,620 @@
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:rhc_monitor/main.dart';
+import 'package:rhc_monitor/models/bed.dart';
+import 'package:rhc_monitor/models/monitor_settings.dart';
+import 'package:rhc_monitor/models/vital_level.dart';
+import 'package:rhc_monitor/logic/alert_statistics.dart';
+import 'package:rhc_monitor/models/vital_row.dart';
+import 'package:rhc_monitor/services/assignment_store.dart';
+import 'package:rhc_monitor/services/patient_repository.dart';
+import 'package:rhc_monitor/services/vital_data_service.dart';
+import 'package:rhc_monitor/state/dashboard_controller.dart';
+
+void main() {
+  testWidgets(
+    'Dashboard opens alerts and each bed number opens its own statistics',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(1024, 720));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final controller = _controller(_MemoryStore());
+      await tester.pumpWidget(
+        RhcMonitorApp(createController: () => controller),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.bySemanticsLabel('JCOMS'), findsOneWidget);
+      expect(find.byIcon(Icons.schedule_outlined), findsOneWidget);
+      for (final title in ['모니터링', '통계', '정보등록', '사용자', '센서 현황']) {
+        expect(find.text(title), findsNothing);
+      }
+      await _tap(tester, find.text('최근 알림'));
+      expect(find.text('알림 이력'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byType(Dialog),
+          matching: find.text('55.00 bpm'),
+        ),
+        findsOneWidget,
+      );
+      await _tap(tester, find.byTooltip('닫기'));
+      expect(find.text('12뷰'), findsNothing);
+
+      await _tap(tester, find.text('예시 환자 가'));
+      expect(find.byType(Dialog), findsNothing);
+      await _tap(tester, find.text('201-1호'));
+      expect(find.text('201-1 · 베드 통계'), findsOneWidget);
+      expect(find.text('201-1 · 호실 설정'), findsNothing);
+      expect(find.text('평균 심박동 추이'), findsOneWidget);
+      final dialog = find.byType(Dialog);
+      expect(
+        find.descendant(of: dialog, matching: find.text('73.0 bpm')),
+        findsWidgets,
+      );
+      expect(
+        find.descendant(of: dialog, matching: find.text('55.0 bpm')),
+        findsNothing,
+      );
+      await _tap(tester, find.byTooltip('닫기'));
+      await _tap(tester, find.text('201-3호'));
+      expect(find.text('201-3 · 베드 통계'), findsOneWidget);
+      expect(
+        find.descendant(of: dialog, matching: find.text('55.0 bpm')),
+        findsWidgets,
+      );
+      await _tap(tester, find.byTooltip('닫기'));
+      await _tap(tester, find.text('201-2호'));
+      expect(find.text('201-2 · 베드 통계'), findsOneWidget);
+      expect(find.text('선택한 기간에 기록된 측정값이 없습니다.'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
+  testWidgets('The gear beside each bed opens settings and saves updates', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(1400, 920));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final controller = _controller(_MemoryStore());
+    await tester.pumpWidget(RhcMonitorApp(createController: () => controller));
+    await tester.pumpAndSettle();
+
+    final settings = find.byTooltip('201-1 호실 설정');
+    expect(
+      tester.getRect(settings).left,
+      greaterThanOrEqualTo(tester.getRect(find.text('201-1호')).right),
+    );
+    await _tap(tester, settings);
+    expect(find.text('201-1 · 호실 설정'), findsOneWidget);
+    expect(find.text('201-1 · 베드 통계'), findsNothing);
+    await tester.enterText(find.widgetWithText(TextFormField, '나이(만)'), '75');
+    await _tap(tester, find.text('저장'));
+    expect(find.text('예시 환자 가'), findsOneWidget);
+    expect(find.byTooltip('여 / 75'), findsOneWidget);
+    expect(controller.allBeds.first.measurementsSince, isNull);
+
+    await _tap(tester, find.byTooltip('201-2 호실 설정'));
+    expect(find.text('201-2 · 호실 설정'), findsOneWidget);
+    await tester.enterText(find.widgetWithText(TextFormField, '환자명'), '신규 환자');
+    await tester.enterText(
+      find.widgetWithText(TextFormField, '환자등록번호'),
+      'V2-123',
+    );
+    await _tap(tester, find.text('저장'));
+    expect(find.text('신규 환자'), findsOneWidget);
+    final bed = controller.allBeds.firstWhere((bed) => bed.label == '201-2');
+    expect(bed.patientId, 'V2-123');
+    expect(bed.measurementsSince, isNotNull);
+    expect(controller.vitalFor(bed), isNull);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('Automatic rotation uses three rows and never mixes floors', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(1500, 980));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final controller = _controller(_MemoryStore());
+    await tester.pumpWidget(RhcMonitorApp(createController: () => controller));
+    await tester.pumpAndSettle();
+
+    expect(find.text('12뷰'), findsNothing);
+    expect(find.textContaining('층 표시 중'), findsNothing);
+    expect(find.text('201-12호'), findsOneWidget);
+    expect(find.text('201-13호'), findsNothing);
+    expect(find.text('301-1호'), findsNothing);
+    double topFor(String bedLabel) =>
+        tester.getTopLeft(find.byKey(ValueKey(bedLabel))).dy;
+    expect({topFor('201-1'), topFor('201-5'), topFor('201-9')}, hasLength(3));
+    expect({for (var i = 1; i <= 4; i++) topFor('201-$i')}, hasLength(1));
+
+    await tester.pump(kRotationTick);
+    await tester.pumpAndSettle();
+
+    expect(find.text('201-13호'), findsOneWidget);
+    expect(find.text('201-16호'), findsOneWidget);
+    expect(find.text('301-1호'), findsNothing);
+
+    await tester.pump(kRotationTick);
+    await tester.pumpAndSettle();
+
+    expect(find.text('301-1호'), findsOneWidget);
+    expect(find.text('201-16호'), findsNothing);
+
+    await tester.pump(kRotationTick);
+    await tester.pumpAndSettle();
+
+    expect(find.text('201-1호'), findsOneWidget);
+
+    await _tap(tester, find.text('3층'));
+    await tester.pump(kRotationTick);
+    await tester.pumpAndSettle();
+
+    expect(find.text('301-1호'), findsOneWidget);
+    expect(find.text('201-1호'), findsNothing);
+
+    await _tap(tester, find.text('전체회전'));
+    await tester.binding.setSurfaceSize(const Size(820, 760));
+    await tester.pumpAndSettle();
+    expect({topFor('201-1'), topFor('201-5'), topFor('201-9')}, hasLength(3));
+    expect(find.text('201-12호'), findsOneWidget);
+    expect(find.text('201-13호'), findsNothing);
+    expect(find.text('301-1호'), findsNothing);
+    expect(
+      tester.getBottomRight(find.byKey(const ValueKey('201-12'))).dy,
+      lessThanOrEqualTo(760),
+    );
+    await _tap(tester, find.byTooltip('다음 페이지'));
+    expect(find.text('201-13호'), findsOneWidget);
+    expect(find.text('301-1호'), findsNothing);
+    await _tap(tester, find.byTooltip('다음 페이지'));
+    expect(find.text('301-1호'), findsOneWidget);
+    expect(find.text('201-13호'), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets(
+    'Bed cards separate absent, vacant and pending from measured values',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(1024, 720));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final controller = _controller(_MemoryStore());
+      await tester.pumpWidget(
+        RhcMonitorApp(createController: () => controller),
+      );
+      await tester.pumpAndSettle();
+
+      Finder within(String label, Finder finder) =>
+          find.descendant(of: find.byKey(ValueKey(label)), matching: finder);
+
+      Color? tileColor(String bed, String metric) {
+        final label = within(bed, find.text(metric));
+        final decorations = find.ancestor(
+          of: label,
+          matching: within(bed, find.byType(DecoratedBox)),
+        );
+        return (tester.widget<DecoratedBox>(decorations.first).decoration
+                as BoxDecoration)
+            .color;
+      }
+
+      expect(within('201-4', find.text('부재')), findsOneWidget);
+      expect(within('201-4', find.text('예시 환자 4')), findsOneWidget);
+      expect(within('201-4', find.text('—')), findsNWidgets(2));
+      expect(within('201-4', find.text('낙상 미측정')), findsOneWidget);
+      expect(within('201-4', find.text('111')), findsNothing);
+      expect(within('201-2', find.text('빈 공간')), findsOneWidget);
+      expect(within('201-2', find.text('환자 미등록')), findsOneWidget);
+      expect(within('201-6', find.text('측정 대기')), findsOneWidget);
+      expect(tileColor('201-4', '심박'), const Color(0xFFE9EEF6));
+      expect(tileColor('201-1', '심박'), const Color(0xFFDDF2EB));
+      expect(tileColor('201-3', '심박 위험'), const Color(0xFFF8BEC8));
+      expect(tileColor('201-3', '호흡'), const Color(0xFFE9EEF6));
+      expect(tileColor('201-5', '호흡 주의'), const Color(0xFFFCDB8B));
+      expect(tileColor('201-5', '심박'), const Color(0xFFE9EEF6));
+      expect(within('201-7', find.text('낙상 주의')), findsOneWidget);
+
+      await _tap(tester, find.widgetWithText(ChoiceChip, '부재'));
+      expect(find.text('201-4호'), findsOneWidget);
+      expect(find.text('201-1호'), findsNothing);
+      expect(find.text('301-1호'), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
+  testWidgets('Priority list locates an off-floor bed on its actual page', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(1366, 768));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(
+      RhcMonitorApp(createController: () => _controller(_MemoryStore())),
+    );
+    await tester.pumpAndSettle();
+    await _tap(tester, find.text('3층'));
+    await _tap(tester, find.widgetWithText(ChoiceChip, '정상'));
+    expect(find.text('201-15호'), findsNothing);
+    expect(find.text('3층 · 저장 기록 재생'), findsOneWidget);
+    await _tap(tester, find.byTooltip('알림창 열기'));
+    expect(find.text('전체 층 알림'), findsOneWidget);
+    await _tap(tester, find.byKey(const ValueKey('priority-201-15')));
+    expect(find.byType(Dialog), findsNothing);
+
+    expect(find.text('201-15호'), findsOneWidget);
+    expect(find.text('201-1호'), findsNothing);
+    expect(find.text('301-1호'), findsNothing);
+    await tester.pump(kRotationTick * 3);
+    await tester.pumpAndSettle();
+    expect(find.text('201-15호'), findsOneWidget);
+    await _tap(tester, find.text('201-15호'));
+    expect(find.text('201-15 · 베드 통계'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets(
+    'Snooze logs transitions and restores a reminder after 30 minutes',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(1280, 800));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      var now = DateTime(2026, 11, 30, 8);
+      final controller = DashboardController(
+        patientRepository: _PatientFixture(),
+        vitalDataService: _ChangingVitals(),
+        assignmentStore: _MemoryStore(),
+        clock: () => now,
+      );
+      await tester.pumpWidget(
+        RhcMonitorApp(createController: () => controller),
+      );
+      await tester.pumpAndSettle();
+      await _tap(tester, find.byTooltip('알림창 열기'));
+      expect(find.text('201-3호 심박 위험!'), findsOneWidget);
+      await _tap(tester, find.text('30분 후 다시 확인'));
+      expect(find.text('201-3호 심박 위험!'), findsNothing);
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pumpAndSettle();
+      expect(find.text('확인할 알림이 없습니다.'), findsOneWidget);
+      expect(
+        controller.alertJournal.any((e) => e['action'] == '보류 중 알림'),
+        isTrue,
+      );
+      now = now.add(const Duration(minutes: 30));
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pumpAndSettle();
+      expect(find.text('재확인'), findsOneWidget);
+      await _tap(tester, find.text('조치완료'));
+      await _tap(tester, find.text('로그'));
+      expect(find.textContaining('조치완료'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
+  test('Threshold boundaries include fractional readings without gaps', () {
+    for (final r in [
+      VitalRange.heartDefault,
+      VitalRange.breathDefault,
+      const VitalRange(5.5, 9, 15, 20.5),
+    ]) {
+      expect(r.classify(double.nan), isNot(VitalLevel.green));
+      expect(r.classify(r.lowDanger - .01), VitalLevel.red);
+      expect(r.classify(r.lowDanger), VitalLevel.orange);
+      expect(r.classify(r.lowNormal - .01), VitalLevel.orange);
+      expect(r.classify(r.lowNormal), VitalLevel.green);
+      expect(r.classify(r.highNormal), VitalLevel.green);
+      expect(r.classify(r.highNormal + .01), VitalLevel.orange);
+      expect(r.classify(r.highDanger), VitalLevel.orange);
+      expect(r.classify(r.highDanger + .01), VitalLevel.red);
+    }
+  });
+
+  testWidgets(
+    'Global settings apply ranges and room sizes to the floor dashboard',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(1152, 800));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final controller = _controller(_MemoryStore());
+      await tester.pumpWidget(
+        RhcMonitorApp(createController: () => controller),
+      );
+      await tester.pumpAndSettle();
+      await _tap(tester, find.text('전체 설정'));
+      Future<void> enter(String key, String value) async {
+        final field = find.byKey(ValueKey(key));
+        await tester.ensureVisible(field);
+        await tester.enterText(field, value);
+        await tester.pump();
+      }
+
+      await enter('range-0-0', '80');
+      await _tap(tester, find.text('설정 저장'));
+      expect(find.textContaining('심박의 낮은 쪽부터'), findsOneWidget);
+      await enter('range-0-0', '50');
+      await enter('range-1-3', '26');
+      await _tap(tester, find.text('층별 호실·침대'));
+      await enter('rooms-2', '2');
+      await enter('beds-202-0', '3');
+      await _tap(tester, find.text('설정 저장'));
+      expect(find.byType(Dialog), findsNothing);
+      expect(controller.roomsForFloor(2)['202'], [1, 2, 3]);
+      expect(controller.roomsForFloor(3)['301'], [1, 2]);
+      final heart = controller.alertStatistics.events.firstWhere(
+        (a) => a.bed.label == '201-3' && a.metric == AlertMetric.heart,
+      );
+      expect(heart.level, VitalLevel.orange);
+      final breath = controller.alertStatistics.events.firstWhere(
+        (a) => a.bed.label == '201-5' && a.metric == AlertMetric.respiration,
+      );
+      expect(breath.level, VitalLevel.red);
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('201-3')),
+          matching: find.text('심박 주의'),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('201-5')),
+          matching: find.text('호흡 위험'),
+        ),
+        findsOneWidget,
+      );
+      await _tap(tester, find.text('2층'));
+      await _tap(tester, find.byTooltip('다음 페이지'));
+      await _tap(tester, find.byTooltip('202-3 호실 설정'));
+      expect(find.text('202-3 · 호실 설정'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
+  testWidgets(
+    'Bulk edits and floor drafts are isolated, cancel discards them',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(900, 720));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final controller = _controller(_MemoryStore());
+      await tester.pumpWidget(
+        RhcMonitorApp(createController: () => controller),
+      );
+      await tester.pumpAndSettle();
+      Future<void> openFloor() async {
+        await _tap(tester, find.text('전체 설정'));
+        await _tap(tester, find.text('층별 호실·침대'));
+        await _tap(tester, find.byKey(const ValueKey('settings-floor')));
+        await _tap(tester, find.text('1층').last);
+      }
+
+      Future<void> enter(String key, String value) async {
+        final field = find.byKey(ValueKey(key));
+        await tester.ensureVisible(field);
+        await tester.enterText(field, value);
+        await tester.pump();
+      }
+
+      await openFloor();
+      await enter('rooms-1', '3');
+      await enter('bulk-1', '2');
+      await _tap(tester, find.text('이 층에 일괄 적용'));
+      expect(find.text('침대 총 6개'), findsOneWidget);
+      await _tap(tester, find.text('취소'));
+      expect(controller.roomsForFloor(1), isEmpty);
+      await openFloor();
+      await enter('rooms-1', '3');
+      await enter('bulk-1', '2');
+      await _tap(tester, find.text('이 층에 일괄 적용'));
+      await enter('beds-102-1', '4');
+      await _tap(tester, find.byKey(const ValueKey('settings-floor')));
+      await _tap(tester, find.text('3층').last);
+      await _tap(tester, find.text('설정 저장'));
+      expect(controller.roomsForFloor(1), {
+        '101': [1, 2],
+        '102': [1, 2, 3, 4],
+        '103': [1, 2],
+      });
+      expect(controller.roomsForFloor(3), {
+        '301': [1, 2],
+      });
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
+  test(
+    'Layout and thresholds survive restart; occupied reductions leave settings intact',
+    () async {
+      final dir = await Directory.systemTemp.createTemp('incare24-settings-');
+      addTearDown(() => dir.delete(recursive: true));
+      final store = AssignmentStore(directory: dir);
+      final c = _controller(store);
+      await c.init();
+      addTearDown(c.dispose);
+      final initial = c.roomsForFloor(2);
+      final preset = MonitorSettings(
+        heart: const VitalRange(50, 70, 85, 94),
+        floorOverrides: {
+          2: {
+            ...initial,
+            '205': [2, 4],
+          },
+        },
+      );
+      await c.saveSettings(preset);
+      await c.saveAssignment(_PatientFixture.bed(4, '새 배정', room: '205'));
+      final invalid = MonitorSettings(
+        floorOverrides: {
+          2: {
+            ...initial,
+            '205': [2],
+          },
+        },
+      );
+      await expectLater(c.saveSettings(invalid), throwsA(isA<StateError>()));
+      expect(c.settings.heart.lowDanger, 50);
+      final reopened = _controller(store);
+      await reopened.init();
+      addTearDown(reopened.dispose);
+      expect(reopened.settings.heart.lowDanger, 50);
+      expect(reopened.roomsForFloor(2)['205'], [2, 4]);
+      expect(
+        reopened.allBeds.firstWhere((b) => b.label == '205-4').name,
+        '새 배정',
+      );
+      await reopened.saveAssignment(Bed.empty('205', 4));
+      await reopened.saveSettings(invalid);
+      expect(reopened.roomsForFloor(2)['205'], [2]);
+    },
+  );
+
+  test(
+    'V2 assignments persist when the application reloads its data',
+    () async {
+      final dir = await Directory.systemTemp.createTemp('incare24-v2-test-');
+      addTearDown(() async {
+        final file = File(
+          '${dir.path}${Platform.pathSeparator}bed-assignments.json',
+        );
+        if (await file.exists()) await file.delete();
+        await dir.delete(recursive: true);
+      });
+      final original = _controller(AssignmentStore(directory: dir));
+      addTearDown(original.dispose);
+      await original.init();
+      await original.saveAssignment(_PatientFixture.bed(2, '저장 환자', id: 'SV2'));
+      await original.saveAssignment(
+        _PatientFixture.bed(1, '예시 환자 가', age: '77'),
+      );
+
+      final reopened = _controller(AssignmentStore(directory: dir));
+      addTearDown(reopened.dispose);
+      await reopened.init();
+      expect(reopened.allBeds.first.age, '77');
+      final saved = reopened.allBeds.firstWhere((bed) => bed.label == '201-2');
+      expect(saved.patientId, 'SV2');
+      expect(saved.name, '저장 환자');
+      expect(reopened.vitalFor(saved), isNull);
+    },
+  );
+}
+
+Future<void> _tap(WidgetTester tester, Finder target) async {
+  await tester.ensureVisible(target);
+  await tester.pump();
+  await tester.tap(target);
+  await tester.pumpAndSettle();
+}
+
+DashboardController _controller(AssignmentStore store) => DashboardController(
+  patientRepository: _PatientFixture(),
+  vitalDataService: _VitalFixture(),
+  assignmentStore: store,
+);
+
+class _PatientFixture extends PatientRepository {
+  static Bed bed(
+    int number,
+    String name, {
+    String id = '0012',
+    String age = '72',
+    String room = '201',
+  }) => Bed(
+    room: room,
+    bedNo: number,
+    name: name,
+    patientId: id,
+    age: age,
+    gender: '여',
+    bloodType: '-',
+    disease: '-',
+    notes: '-',
+  );
+
+  @override
+  Future<Map<String, List<Bed>>> loadRooms() async => {
+    '201': [
+      bed(1, '예시 환자 가'),
+      Bed.empty('201', 2),
+      bed(3, '예시 환자 나'),
+      for (var i = 4; i <= 16; i++) bed(i, '예시 환자 $i', id: 'V2-$i'),
+    ],
+    '301': [
+      bed(1, '3층 환자 가', id: 'V2-301-1', room: '301'),
+      bed(2, '3층 환자 나', id: 'V2-301-2', room: '301'),
+    ],
+  };
+}
+
+class _VitalFixture extends VitalDataService {
+  @override
+  Future<void> preload(
+    Iterable<String> rooms,
+    Map<String, List<int>> bedNumbers,
+  ) async {}
+
+  @override
+  int get maxRowCount => 1;
+
+  @override
+  List<VitalRow> rowsOf(String label) => [
+    if (label != '201-6')
+      VitalRow(
+        recordedAt: DateTime(2026, 8, 11, 8),
+        heart: switch (label) {
+          '201-3' => 55,
+          '201-15' => 65,
+          '201-4' => 111,
+          _ => 73,
+        },
+        resp: label == '201-5' ? 27 : 18,
+        fall: switch (label) {
+          '201-4' => 2.1,
+          '201-7' => 1.3,
+          '201-15' => 1.8,
+          _ => 0,
+        },
+      ),
+  ];
+}
+
+class _ChangingVitals extends _VitalFixture {
+  @override
+  int get maxRowCount => 2;
+
+  @override
+  List<VitalRow> rowsOf(String label) => label == '201-3'
+      ? const [
+          VitalRow(heart: 55, resp: 18, fall: 0),
+          VitalRow(heart: 75, resp: 18, fall: 0),
+        ]
+      : const [];
+}
+
+class _MemoryStore extends AssignmentStore {
+  final entries = <Map<String, dynamic>>[];
+  @override
+  Future<List<Map<String, dynamic>>> loadAlertEntries() async =>
+      List.of(entries);
+  @override
+  Future<void> appendAlertEntries(List<Map<String, dynamic>> values) async =>
+      entries.addAll(values);
+
+  Map<String, Bed> _beds = {};
+  MonitorSettings? _settings;
+
+  @override
+  Future<MonitorSettings?> loadSettings() async => _settings;
+
+  @override
+  Future<void> saveSettings(MonitorSettings value) async {
+    _settings = value;
+  }
+
+  @override
+  Future<Map<String, Bed>> load() async => _beds;
+
+  @override
+  Future<void> save(Iterable<Bed> beds) async {
+    _beds = {for (final bed in beds) bed.label: bed};
+  }
+}

@@ -1,0 +1,386 @@
+import 'dart:convert';
+import '../widgets/dashboard_bed.dart';
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
+
+import '../logic/alert_statistics.dart';
+import '../logic/measurement_statistics.dart';
+import '../models/bed.dart';
+import '../models/monitor_settings.dart';
+import '../models/vital_row.dart';
+import '../services/assignment_store.dart';
+import '../services/patient_repository.dart';
+import '../services/vital_data_service.dart';
+
+const kRotationTick = Duration(seconds: 10);
+const kResumeDelay = Duration(seconds: 20);
+
+class DashboardController extends ChangeNotifier {
+  DashboardController({
+    PatientRepository? patientRepository,
+    VitalDataService? vitalDataService,
+    AssignmentStore? assignmentStore,
+    DateTime Function()? clock,
+  }) : _clock = clock ?? DateTime.now,
+       _patientRepository = patientRepository ?? PatientRepository(),
+       _vitals = vitalDataService ?? VitalDataService(),
+       _assignmentStore = assignmentStore ?? AssignmentStore();
+
+  final DateTime Function() _clock;
+  final PatientRepository _patientRepository;
+  final VitalDataService _vitals;
+  final AssignmentStore _assignmentStore;
+  final _sourceBeds = <String, Bed>{};
+  RoomLayout _sourceRooms = {};
+  RoomLayout _rooms = {};
+  MonitorSettings _settings = MonitorSettings();
+  MonitorSettings get settings => _settings;
+  List<int> get floors => ({
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    ..._settings.floorOverrides.keys,
+    for (final room in _rooms.keys) int.parse(room[0]),
+  }.toList()..sort());
+
+  RoomLayout roomsForFloor(int floor) => {
+    for (final room in _rooms.entries)
+      if (int.parse(room.key[0]) == floor) room.key: List.of(room.value),
+  };
+
+  final alertJournal = <Map<String, dynamic>>[];
+  final _lastSignal = <String, String>{};
+  final _actions = <String, String>{};
+  final _due = <String, DateTime>{};
+  String? journalError;
+  String alertKey(Bed b) => jsonEncode([
+    b.label,
+    b.patientId,
+    b.name,
+    b.measurementsSince?.toIso8601String(),
+  ]);
+  String signal(DashboardBed r) => r.needsAttention
+      ? [r.heart.name, r.breath.name, r.fall.name].join('/')
+      : '';
+  String? disposition(Bed b) => _actions[alertKey(b)];
+  bool visibleAlert(DashboardBed r) {
+    final action = disposition(r.bed);
+    return !r.bed.isVacant &&
+        (action == '재확인' ||
+            (r.needsAttention && action != '조치완료' && action != '30분 후 다시 확인'));
+  }
+
+  void _applyEntry(Map<String, dynamic> e) {
+    final key = e['key'] as String;
+    final action = e['action'] as String;
+    if (e.containsKey('signal')) {
+      _lastSignal[key] = e['signal'] as String;
+      if (!_due.containsKey(key) &&
+          _actions[key] != '재확인' &&
+          (_actions[key] != '지속관찰' || e['signal'] == '')) {
+        _actions.remove(key);
+      }
+    } else {
+      _actions[key] = action;
+      if (action == '30분 후 다시 확인') {
+        _due[key] = DateTime.parse(e['until'] as String);
+      } else {
+        _due.remove(key);
+      }
+    }
+    alertJournal.add(e);
+  }
+
+  Map<String, dynamic> _entry(DashboardBed r, String action, DateTime now) => {
+    'key': alertKey(r.bed),
+    'bed': r.bed.label,
+    'patient': r.bed.name,
+    'action': action,
+    'time': now.toUtc().toIso8601String(),
+    'reason': r.reasons.join(' · '),
+    'recordedAt': r.row?.recordedAt?.toIso8601String(),
+  };
+
+  Future<void> _record(List<Map<String, dynamic>> entries) async {
+    if (entries.isEmpty) return;
+    await _assignmentStore.appendAlertEntries(entries);
+    for (final entry in entries) {
+      _applyEntry(entry);
+    }
+  }
+
+  Future<void> handleAlert(DashboardBed r, String action) =>
+      _queueSave(() async {
+        final b = _beds[r.bed.label];
+        if (b == null || alertKey(b) != alertKey(r.bed)) {
+          throw StateError('환자 배정이 변경되었습니다.');
+        }
+        final current = DashboardBed(b, vitalFor(b), settings);
+        if (!visibleAlert(current) || signal(current) != signal(r)) {
+          throw StateError('알림 상태가 변경되었습니다. 다시 확인해 주세요.');
+        }
+        final now = _clock();
+        await _record([
+          {
+            ..._entry(current, action, now),
+            if (action == '30분 후 다시 확인')
+              'until': now
+                  .add(const Duration(minutes: 30))
+                  .toUtc()
+                  .toIso8601String(),
+          },
+        ]);
+        if (!_disposed) notifyListeners();
+      });
+
+  Future<void> _scanAlerts() async {
+    final now = _clock();
+    final entries = <Map<String, dynamic>>[];
+    for (final b in allBeds.where((b) => !b.isVacant)) {
+      final r = DashboardBed(b, vitalFor(b), settings);
+      final key = alertKey(b);
+      final sig = signal(r);
+      final due = _due[key];
+      if (sig != (_lastSignal[key] ?? '')) {
+        entries.add({
+          ..._entry(
+            r,
+            sig.isEmpty
+                ? '상태 해제'
+                : due != null && now.isBefore(due)
+                ? '보류 중 알림'
+                : r.status.label,
+            now,
+          ),
+          'signal': sig,
+        });
+      }
+      if (due != null && !now.isBefore(due)) entries.add(_entry(r, '재확인', now));
+    }
+    try {
+      await _record(entries);
+      journalError = null;
+    } catch (_) {
+      journalError = '알림 로그를 저장하지 못했습니다.';
+    }
+  }
+
+  bool loading = true;
+  String? loadError;
+  String? assignmentLoadError;
+  final _beds = <String, Bed>{};
+  final _assignmentRows = <String, List<VitalRow>>{};
+  Map<String, Bed> _assignments = {};
+  Future<void> _pendingSave = Future<void>.value();
+  AlertStatistics? _alerts;
+  MeasurementHistory? _measurements;
+  Timer? _timer;
+  int _cursor = 0;
+  bool _disposed = false;
+
+  Iterable<Bed> get allBeds => _beds.values;
+  AlertStatistics get alertStatistics =>
+      _alerts ??= AlertStatistics.fromMeasurements(
+        allBeds,
+        _rowsOf,
+        heart: _settings.heart,
+        breath: _settings.breath,
+      );
+  MeasurementHistory get measurementHistory =>
+      _measurements ??= MeasurementHistory(allBeds, _rowsOf);
+
+  Future<void> init() async {
+    try {
+      _assignments = await _assignmentStore.load();
+    } catch (_) {
+      assignmentLoadError = '저장된 환자 배정 정보를 읽지 못했습니다.';
+    }
+    try {
+      try {
+        _settings = await _assignmentStore.loadSettings() ?? MonitorSettings();
+      } catch (_) {
+        throw const FormatException('저장된 전체 설정을 읽지 못했습니다.');
+      }
+      for (final entry in await _assignmentStore.loadAlertEntries()) {
+        _applyEntry(entry);
+      }
+      final rooms = await _patientRepository.loadRooms();
+      _sourceRooms = {
+        for (final entry in rooms.entries)
+          entry.key: entry.value.map((bed) => bed.bedNo).toList(),
+      };
+      for (final bed in rooms.values.expand((beds) => beds)) {
+        _sourceBeds[bed.label] = bed;
+      }
+      for (final bed in _assignments.values.where((bed) => !bed.isVacant)) {
+        final numbers = _sourceRooms.putIfAbsent(bed.room, () => []);
+        if (!numbers.contains(bed.bedNo)) numbers.add(bed.bedNo);
+      }
+      final layout = _resolveLayout(_settings);
+      // Also retain occupied beds added by a newer workbook or assignment file.
+      for (final bed in {..._sourceBeds, ..._assignments}.values) {
+        if (bed.isVacant) continue;
+        final numbers = layout.putIfAbsent(bed.room, () => []);
+        if (!numbers.contains(bed.bedNo)) numbers.add(bed.bedNo);
+      }
+      _settings = MonitorSettings(
+        heart: _settings.heart,
+        breath: _settings.breath,
+        floorOverrides: {
+          for (final floor in _settings.floorOverrides.keys)
+            floor: {
+              for (final room in layout.entries)
+                if (int.parse(room.key[0]) == floor) room.key: room.value,
+            },
+        },
+      );
+      await _vitals.preload(layout.keys, layout);
+      _installLayout(layout);
+    } catch (error) {
+      loadError = error.toString();
+    }
+    if (_disposed) return;
+
+    loading = false;
+    if (loadError == null) {
+      await _scanAlerts();
+      if (_disposed) return;
+      _startPlayback();
+    }
+    notifyListeners();
+  }
+
+  RoomLayout _resolveLayout(MonitorSettings settings) => {
+    for (final room in _sourceRooms.entries)
+      if (!settings.floorOverrides.containsKey(int.parse(room.key[0])))
+        room.key: List.of(room.value),
+    for (final floor in settings.floorOverrides.values)
+      for (final room in floor.entries) room.key: List.of(room.value),
+  };
+
+  void _installLayout(RoomLayout layout) {
+    final rooms = layout.keys.toList()..sort();
+    _rooms = {for (final room in rooms) room: layout[room]!..sort()};
+    _beds.clear();
+    _assignmentRows.clear();
+    for (final room in _rooms.entries) {
+      for (final number in room.value) {
+        final label = '${room.key}-$number';
+        final bed =
+            _assignments[label] ??
+            _sourceBeds[label] ??
+            Bed.empty(room.key, number);
+        _beds[label] = bed;
+        _updateAssignmentRows(bed);
+      }
+    }
+    _alerts = null;
+    _measurements = null;
+  }
+
+  void _startPlayback() {
+    if (_disposed || _timer != null || _vitals.maxRowCount == 0) return;
+    _timer = Timer.periodic(const Duration(seconds: 5), (_) {
+      unawaited(
+        _queueSave(() async {
+          if (_disposed) return;
+          _cursor = (_cursor + 1) % _vitals.maxRowCount;
+          await _scanAlerts();
+          if (!_disposed) notifyListeners();
+        }),
+      );
+    });
+  }
+
+  Future<void> _queueSave(Future<void> Function() write) {
+    final pending = _pendingSave.then((_) => write());
+    _pendingSave = pending.then<void>(
+      (_) {},
+      onError: (Object _, StackTrace _) {},
+    );
+    return pending;
+  }
+
+  Future<void> saveAssignment(Bed input) =>
+      _queueSave(() => _saveAssignment(input));
+
+  Future<void> saveSettings(MonitorSettings next) => _queueSave(() async {
+    if (assignmentLoadError case final String error) throw StateError(error);
+    final layout = _resolveLayout(next);
+    for (final bed in _beds.values) {
+      if (bed.isVacant || (layout[bed.room]?.contains(bed.bedNo) ?? false)) {
+        continue;
+      }
+      throw StateError(
+        '${bed.label} 침상에 환자가 배정되어 있습니다. 호실 설정에서 배정을 해제한 뒤 줄여 주세요.',
+      );
+    }
+    await _vitals.preload(layout.keys, layout);
+    await _assignmentStore.saveSettings(next);
+    _settings = next;
+    _installLayout(layout);
+    _startPlayback();
+    await _scanAlerts();
+    if (!_disposed) notifyListeners();
+  });
+
+  Future<void> _saveAssignment(Bed input) async {
+    if (assignmentLoadError case final String error) throw StateError(error);
+    final previous = _beds[input.label];
+    if (previous == null) throw StateError('등록할 베드를 찾을 수 없습니다.');
+
+    final reassigning =
+        previous.isVacant ||
+        previous.patientId != input.patientId ||
+        previous.name.trim() != input.name.trim();
+    final since = input.isVacant
+        ? null
+        : reassigning
+        ? DateTime.now().toUtc()
+        : previous.measurementsSince;
+    final updated = input.withMeasurementStart(since);
+    final assignments = {..._assignments, updated.label: updated};
+    await _assignmentStore.save(assignments.values);
+
+    _assignments = assignments;
+    _beds[updated.label] = updated;
+    _updateAssignmentRows(updated);
+    _alerts = null;
+    _measurements = null;
+    await _scanAlerts();
+    if (!_disposed) notifyListeners();
+  }
+
+  void _updateAssignmentRows(Bed bed) {
+    final since = bed.measurementsSince;
+    if (since == null) {
+      _assignmentRows.remove(bed.label);
+      return;
+    }
+    _assignmentRows[bed.label] = _vitals.rowsOf(bed.label).where((row) {
+      final time = row.recordedAt;
+      return time != null && !time.isBefore(since);
+    }).toList();
+  }
+
+  List<VitalRow> _rowsOf(String label) =>
+      _assignmentRows[label] ?? _vitals.rowsOf(label);
+
+  VitalRow? vitalFor(Bed bed) {
+    if (bed.isVacant) return null;
+    final rows = _rowsOf(bed.label);
+    return rows.isEmpty ? null : rows[_cursor % rows.length];
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    _timer?.cancel();
+    super.dispose();
+  }
+}
