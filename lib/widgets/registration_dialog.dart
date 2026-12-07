@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../models/bed.dart';
+import '../services/hub_client.dart';
 import '../state/dashboard_controller.dart';
 import 'management_widgets.dart';
 import 'record_page.dart';
@@ -31,6 +32,14 @@ Future<void> showBedRegistrationDialog(BuildContext context, Bed bed) async {
     _PatientField.disease: bed.disease,
     _PatientField.notes: bed.notes,
   };
+
+  final live = controller.isLive;
+  final currentModule = controller.moduleSerial(bed.label) ?? '';
+  var module = currentModule;
+  final free = [
+    for (final m in controller.modules)
+      if (m.label == null) m.serial,
+  ];
 
   String value(_PatientField field) {
     final text = values[field]!;
@@ -66,22 +75,43 @@ Future<void> showBedRegistrationDialog(BuildContext context, Bed bed) async {
             },
             onSaved: (value) => values[field] = value,
           ),
+        if (live)
+          ManagementField(
+            label: '모듈 시리얼',
+            initial: currentModule,
+            maxLength: 13,
+            validator: (value) =>
+                value.isEmpty || HubClient.serialPattern.hasMatch(value)
+                ? null
+                : 'HRS-2026-0001 형식으로 입력해 주세요. 비우면 모듈 연결을 해제합니다.',
+            onSaved: (value) => module = value,
+          ),
+        if (live)
+          Text(
+            free.isEmpty
+                ? '배정되지 않은 모듈이 없습니다.'
+                : '배정되지 않은 모듈: ${free.join(', ')}',
+            style: recordSecondaryStyle,
+          ),
       ],
-      save: () => controller.saveAssignment(
-        Bed(
-          room: bed.room,
-          bedNo: bed.bedNo,
-          name: value(_PatientField.name),
-          patientId: value(_PatientField.id) == '-'
-              ? null
-              : value(_PatientField.id),
-          age: value(_PatientField.age),
-          gender: value(_PatientField.gender),
-          bloodType: value(_PatientField.bloodType),
-          disease: value(_PatientField.disease),
-          notes: value(_PatientField.notes),
-        ),
-      ),
+      save: () async {
+        await controller.saveAssignment(
+          Bed(
+            room: bed.room,
+            bedNo: bed.bedNo,
+            name: value(_PatientField.name),
+            patientId: value(_PatientField.id) == '-'
+                ? null
+                : value(_PatientField.id),
+            age: value(_PatientField.age),
+            gender: value(_PatientField.gender),
+            bloodType: value(_PatientField.bloodType),
+            disease: value(_PatientField.disease),
+            notes: value(_PatientField.notes),
+          ),
+        );
+        if (live) await controller.assignModule(bed, module);
+      },
       clearAssignment: bed.isVacant
           ? null
           : () => controller.saveAssignment(Bed.empty(bed.room, bed.bedNo)),
