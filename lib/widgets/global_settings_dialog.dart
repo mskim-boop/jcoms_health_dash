@@ -144,10 +144,15 @@ class _GlobalSettingsState extends State<_GlobalSettings>
       .floor;
   bool _saving = false;
   String? _error;
+  late bool _live = widget.controller.settings.hubUrl != null;
+  late final _hub = TextEditingController(
+    text: widget.controller.settings.hubUrl ?? MonitorSettings.defaultHubUrl,
+  );
 
   @override
   void dispose() {
     _tabs.dispose();
+    _hub.dispose();
     super.dispose();
   }
 
@@ -169,6 +174,12 @@ class _GlobalSettingsState extends State<_GlobalSettings>
         () => _error =
             '${heart == null ? '심박' : '호흡'}의 낮은 쪽부터 경계값을 순서대로 입력해 주세요.',
       );
+      return;
+    }
+    final hub = _hub.text.trim();
+    if (_live && !MonitorSettings.isValidHubUrl(hub)) {
+      _tabs.animateTo(0);
+      setState(() => _error = '허브 주소를 http://127.0.0.1:8770 형식으로 입력해 주세요.');
       return;
     }
     final overrides = {...widget.controller.settings.floorOverrides};
@@ -194,6 +205,7 @@ class _GlobalSettingsState extends State<_GlobalSettings>
           heart: heart,
           breath: breath,
           floorOverrides: overrides,
+          hubUrl: _live ? hub : null,
         ),
       );
       if (mounted) Navigator.of(context).pop(true);
@@ -277,6 +289,8 @@ class _GlobalSettingsState extends State<_GlobalSettings>
                             '저장하면 모든 층의 카드, 우선 확인 목록과 최근 알림을 이 범위로 판정합니다.',
                           ),
                         ),
+                        const SizedBox(height: 10),
+                        _sourceCard(),
                       ],
                     ),
                     _floorPanel(),
@@ -319,6 +333,44 @@ class _GlobalSettingsState extends State<_GlobalSettings>
           ],
         ),
       ),
+    ),
+  );
+
+  Widget _sourceCard() => _Panel(
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Material(
+          type: MaterialType.transparency,
+          child: SwitchListTile(
+            key: const Key('live-source'),
+            contentPadding: EdgeInsets.zero,
+            secondary: const Icon(
+              Icons.sensors,
+              color: AppColors.floorBtnSelected,
+            ),
+            title: const Text(
+              '실시간 레이더 데이터 (MedicalRadar 허브)',
+              style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
+            ),
+            subtitle: Text(
+              _live ? '허브에서 1초마다 받은 값을 표시합니다.' : '저장된 측정 CSV를 재생합니다.',
+            ),
+            value: _live,
+            onChanged: (value) => _change(() => _live = value),
+          ),
+        ),
+        if (_live)
+          TextField(
+            key: const Key('hub-url'),
+            controller: _hub,
+            decoration: const InputDecoration(
+              labelText: '허브 주소',
+              hintText: MonitorSettings.defaultHubUrl,
+            ),
+            onChanged: (_) => _change(() {}),
+          ),
+      ],
     ),
   );
 

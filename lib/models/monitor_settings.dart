@@ -47,6 +47,7 @@ class MonitorSettings {
     this.heart = VitalRange.heartDefault,
     this.breath = VitalRange.breathDefault,
     Map<int, RoomLayout> floorOverrides = const {},
+    this.hubUrl,
   }) : floorOverrides = Map.unmodifiable({
          for (final floor in floorOverrides.entries)
            floor.key: Map<String, List<int>>.unmodifiable({
@@ -54,6 +55,9 @@ class MonitorSettings {
                room.key: List<int>.unmodifiable(room.value),
            }),
        }) {
+    if (hubUrl != null && !isValidHubUrl(hubUrl!)) {
+      throw const FormatException('허브 주소는 http://호스트:포트 형식이어야 합니다.');
+    }
     if (!heart.isValid || !breath.isValid) {
       throw const FormatException('심박과 호흡의 범위 경계를 확인해 주세요.');
     }
@@ -78,6 +82,27 @@ class MonitorSettings {
   /// Floors without an override follow the patient workbook.
   final Map<int, RoomLayout> floorOverrides;
 
+  /// MedicalRadar hub for live values, e.g. http://127.0.0.1:8770. Null plays back CSV records.
+  final String? hubUrl;
+
+  static const defaultHubUrl = 'http://127.0.0.1:8770';
+
+  static bool isValidHubUrl(String value) {
+    final uri = Uri.tryParse(value);
+    return uri != null &&
+        uri.scheme == 'http' &&
+        uri.host.isNotEmpty &&
+        uri.path.replaceAll('/', '').isEmpty;
+  }
+
+  MonitorSettings copyWith({Map<int, RoomLayout>? floorOverrides}) =>
+      MonitorSettings(
+        heart: heart,
+        breath: breath,
+        floorOverrides: floorOverrides ?? this.floorOverrides,
+        hubUrl: hubUrl,
+      );
+
   Map<String, Object?> toJson() => {
     'version': 1,
     'heart': heart.boundaries,
@@ -85,6 +110,7 @@ class MonitorSettings {
     'floors': {
       for (final floor in floorOverrides.entries) '${floor.key}': floor.value,
     },
+    if (hubUrl != null) 'hub': hubUrl,
   };
 
   factory MonitorSettings.fromJson(Map<String, dynamic> json) {
@@ -101,6 +127,7 @@ class MonitorSettings {
               room.key: (room.value as List).cast<int>(),
           },
       },
+      hubUrl: json['hub'] as String?,
     );
   }
 }

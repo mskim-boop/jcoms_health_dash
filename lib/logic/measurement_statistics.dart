@@ -225,6 +225,10 @@ class _MetricAccumulator {
   double _max = double.negativeInfinity;
 
   void add(double value) {
+    // Live rows before the first heart/breath estimate carry NaN.
+    if (!value.isFinite) {
+      return;
+    }
     count++;
     _sum += value;
     _min = math.min(_min, value);

@@ -6,12 +6,12 @@ class VitalStatus {
   static VitalLevel heartLevel(
     double bpm, [
     VitalRange range = VitalRange.heartDefault,
-  ]) => range.classify(bpm);
+  ]) => bpm.isFinite ? range.classify(bpm) : VitalLevel.gray;
 
   static VitalLevel respLevel(
     double rpm, [
     VitalRange range = VitalRange.breathDefault,
-  ]) => range.classify(rpm);
+  ]) => rpm.isFinite ? range.classify(rpm) : VitalLevel.gray;
 
   /// 낙상(H열, x(낙상유무)) 상태 판정.
   /// 2.1 이상: 부재(자리비움), 1.6~2.0: 위험(R), 1.1~1.5: 주의(O), 그 외(1.0 이하 및 음수 노이즈): 정상(G)
