@@ -225,6 +225,140 @@ class FirmwareRollout {
       );
 }
 
+/// One network of a module's Wi-Fi list (the hub never returns passwords).
+class WifiNetwork {
+  const WifiNetwork({required this.ssid, this.password = 'set'});
+
+  final String ssid;
+
+  /// set (stored in the hub), keep (the module keeps its own), open (none)
+  final String password;
+
+  factory WifiNetwork.fromJson(Map<String, dynamic> data) => WifiNetwork(
+    ssid: data['ssid'] as String,
+    password: data['password'] as String? ?? 'set',
+  );
+}
+
+/// A network the module sees (`POST /api/wifi/scan`), strongest first.
+class ScannedWifi {
+  const ScannedWifi({
+    required this.ssid,
+    required this.rssi,
+    required this.channel,
+    required this.secured,
+  });
+
+  final String ssid;
+
+  /// dBm at the module.
+  final int rssi;
+  final int channel;
+
+  /// false: open network (no password).
+  final bool secured;
+
+  factory ScannedWifi.fromJson(Map<String, dynamic> data) => ScannedWifi(
+    ssid: data['ssid'] as String,
+    rssi: (data['rssi'] as num).toInt(),
+    channel: (data['channel'] as num).toInt(),
+    secured: data['secured'] as bool? ?? true,
+  );
+}
+
+/// A network to send: [password] null keeps the known one, '' is an open
+/// network.
+class WifiNetworkInput {
+  const WifiNetworkInput(this.ssid, [this.password]);
+
+  final String ssid;
+  final String? password;
+
+  Map<String, Object?> toJson() => {
+    'ssid': ssid,
+    if (password != null) 'password': password,
+  };
+}
+
+/// Wi-Fi of one module: the list wanted in the hub database and what the
+/// module reports (`GET /api/wifi`).
+class ModuleWifi {
+  const ModuleWifi({
+    required this.serial,
+    this.wantedId,
+    this.wantedState,
+    this.wantedDetail,
+    this.wantedNetworks = const [],
+    this.updatedAt,
+    this.appliedAt,
+    this.online = false,
+    this.ssid,
+    this.network,
+    this.count,
+    this.rssi,
+    this.ip,
+    this.listId,
+    this.reportedAt,
+  });
+
+  final String serial;
+  final String? wantedId;
+
+  /// pending (module offline or not asked yet), applying (sent, the module
+  /// restarts on trial), applied, failed; null: no list stored for it
+  final String? wantedState;
+
+  /// For failed: reverted (the module could not reach the hub with that list
+  /// and went back), no answer, firmware has no Wi-Fi list support,
+  /// WIFI_NETS_UNKNOWN_PASSWORD (a kept password the module does not know),
+  /// or another module answer.
+  final String? wantedDetail;
+  final List<WifiNetwork> wantedNetworks;
+  final String? updatedAt;
+  final String? appliedAt;
+
+  // What the module reported last (null before its first report).
+  final bool online;
+  final String? ssid;
+
+  /// 1-based position of [ssid] in the module's list, and the list length.
+  final int? network;
+  final int? count;
+
+  /// dBm; null while the module is offline.
+  final int? rssi;
+  final String? ip;
+  final String? listId;
+  final String? reportedAt;
+
+  bool get hasReport => reportedAt != null;
+
+  factory ModuleWifi.fromJson(Map<String, dynamic> data) {
+    final wanted = data['wanted'] as Map<String, dynamic>?;
+    final module = data['module'] as Map<String, dynamic>?;
+    return ModuleWifi(
+      serial: data['serial'] as String,
+      wantedId: wanted?['id'] as String?,
+      wantedState: wanted?['state'] as String?,
+      wantedDetail: wanted?['detail'] as String?,
+      wantedNetworks: [
+        for (final n in wanted?['networks'] as List<dynamic>? ?? const [])
+          WifiNetwork.fromJson(n as Map<String, dynamic>),
+      ],
+      updatedAt: wanted?['updatedAt'] as String?,
+      appliedAt: wanted?['appliedAt'] as String?,
+      online: module?['online'] as bool? ?? false,
+      ssid: module?['ssid'] as String?,
+      network: (module?['network'] as num?)?.toInt(),
+      count: (module?['count'] as num?)?.toInt(),
+      rssi: (module?['rssi'] as num?)?.toInt(),
+      ip: module?['ip'] as String?,
+      listId: module?['listId'] as String?,
+      reportedAt: module?['at'] as String?,
+    );
+  }
+}
+
 /// Bed-zone geometry of an empty-room profile, in metres (ceiling mount).
 const learnGeometryKeys = [
   'height',
@@ -272,10 +406,28 @@ class HubClient {
       'image has no wireless-update support':
           '이 펌웨어는 무선 업데이트를 지원하지 않아 설치 후 되돌릴 수 없습니다. 다른 파일을 선택해 주세요.',
       'image is ': '펌웨어 파일이 너무 큽니다.',
+      'a Wi-Fi change of this module is in progress':
+          '이 모듈은 Wi‑Fi 설정을 바꾸는 중입니다. 잠시 뒤 다시 시도해 주세요.',
+      'networks:': 'Wi‑Fi는 1~3개까지 입력할 수 있습니다.',
+      'ssid:': 'Wi‑Fi 이름(SSID)은 1~32바이트여야 합니다.',
+      'password:': 'Wi‑Fi 암호는 8~63자(또는 64자리 16진수)이거나, 암호 없는 망이면 비워 두어야 합니다.',
+      'unknown modules': '허브에 등록되지 않은 모듈이 있습니다.',
+      'firmware has no Wi-Fi list support':
+          '이 모듈의 펌웨어는 Wi‑Fi 검색·목록을 지원하지 않습니다. 펌웨어를 업데이트해 주세요.',
+      'the module did not answer the Wi-Fi scan':
+          '모듈이 Wi‑Fi 검색에 응답하지 않았습니다. 잠시 뒤 다시 시도해 주세요.',
+      'an update, a learning run or a Wi-Fi change of this module is running':
+          '이 모듈은 업데이트·학습·Wi‑Fi 변경 중입니다. 끝난 뒤 다시 시도해 주세요.',
+      'WIFI_SCAN_BUSY': '모듈이 업데이트 중이라 지금은 검색할 수 없습니다.',
+      'WIFI_SCAN_FAILED': '모듈이 Wi‑Fi 검색에 실패했습니다. 다시 시도해 주세요.',
       'body larger than': '펌웨어 파일이 너무 큽니다.',
     };
+    // module answers come as "module: <reason>"
+    final reason = message.startsWith('module: ')
+        ? message.substring('module: '.length)
+        : message;
     for (final entry in firmware.entries) {
-      if (message.startsWith(entry.key)) return entry.value;
+      if (reason.startsWith(entry.key)) return entry.value;
     }
     if (message.contains('may not use this hub')) {
       return '이 PC는 허브 사용이 허용되지 않았습니다. 허브를 --api-allow에 이 PC 주소를 넣어 다시 시작해 주세요.';
@@ -286,7 +438,14 @@ class HubClient {
     return null;
   }
 
-  Future<Object?> _call(String method, String path, [Object? body]) async {
+  /// [wait]: how long to wait for the hub's answer (a Wi-Fi scan waits for
+  /// the module, about 6 s and at most 20 s).
+  Future<Object?> _call(
+    String method,
+    String path, [
+    Object? body,
+    Duration wait = const Duration(seconds: 5),
+  ]) async {
     final request = await _client
         .openUrl(method, Uri.parse('$baseUrl$path'))
         .timeout(const Duration(seconds: 3));
@@ -300,7 +459,7 @@ class HubClient {
         ..set('X-MedicalRadar-Action', path.split('/').last);
       request.add(bytes);
     }
-    final response = await request.close().timeout(const Duration(seconds: 5));
+    final response = await request.close().timeout(wait);
     final text = await response.transform(utf8.decoder).join();
     final decoded = text.isEmpty ? null : jsonDecode(text);
     if (response.statusCode != 200) {
@@ -411,6 +570,47 @@ class HubClient {
         await _call('POST', '/api/ota/all', {'path': path})
             as Map<String, dynamic>,
       );
+
+  /// Wi-Fi list and signal of one module.
+  Future<ModuleWifi> wifi(String serial) async => ModuleWifi.fromJson(
+    await _call('GET', '/api/wifi?serial=${Uri.encodeQueryComponent(serial)}')
+        as Map<String, dynamic>,
+  );
+
+  /// Networks [serial] sees now, strongest first (takes about 5 s; the
+  /// module keeps measuring).
+  Future<List<ScannedWifi>> scanWifi(String serial) async {
+    final data =
+        await _call('POST', '/api/wifi/scan', {
+              'serial': serial,
+            }, const Duration(seconds: 25))
+            as Map<String, dynamic>;
+    return [
+      for (final n in data['networks'] as List<dynamic>)
+        ScannedWifi.fromJson(n as Map<String, dynamic>),
+    ];
+  }
+
+  /// Wi-Fi of every module the hub knows.
+  Future<List<ModuleWifi>> wifiAll() async => [
+    for (final row in await _call('GET', '/api/wifi') as List<dynamic>)
+      ModuleWifi.fromJson(row as Map<String, dynamic>),
+  ];
+
+  /// Store a Wi-Fi list (1-3 networks, in the order the module tries them)
+  /// for [serials]; the hub brings each module to it now or when it connects.
+  Future<List<ModuleWifi>> setWifi(
+    List<String> serials,
+    List<WifiNetworkInput> networks,
+  ) async => [
+    for (final row
+        in await _call('POST', '/api/wifi', {
+              'serials': serials,
+              'networks': [for (final n in networks) n.toJson()],
+            })
+            as List<dynamic>)
+      ModuleWifi.fromJson(row as Map<String, dynamic>),
+  ];
 
   void close() => _client.close(force: true);
 }

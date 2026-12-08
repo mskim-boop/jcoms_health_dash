@@ -573,9 +573,21 @@ void main() {
         heightCm: 250,
         installedAt: '2026-05-15T12:34:56',
       ),
+      wifi: const ModuleWifi(
+        serial: _serial,
+        online: true,
+        ssid: 'Ward Staff',
+        rssi: -80,
+        wantedState: 'failed',
+        wantedDetail: 'reverted',
+      ),
     );
     await _open(tester, controller, size: const Size(1920, 1040));
     await _tap(tester, '배경 학습');
+    expect(find.text('Ward Staff'), findsOneWidget);
+    expect(find.text('-80 dBm · 약함'), findsOneWidget);
+    expect(find.text('실패'), findsOneWidget);
+    expect(find.text('Wi-Fi 설정').hitTestable(), findsOneWidget);
     expect(find.byType(Tab), findsNWidgets(2));
     expect(find.text('설치 설정'), findsNothing);
     expect(find.textContaining('배경 학습 열기'), findsNothing);
@@ -830,6 +842,7 @@ class _FakeController extends DashboardController {
   _FakeController({
     required this.installation,
     this.profile = _profile,
+    this.wifi,
     List<LayoutPreset> presets = const [],
   }) : _presets = [...presets];
 
@@ -857,6 +870,11 @@ class _FakeController extends DashboardController {
   }
 
   final Map<String, double> profile;
+  final ModuleWifi? wifi;
+
+  @override
+  Future<ModuleWifi> moduleWifi(String serial) async =>
+      wifi ?? ModuleWifi(serial: serial);
 
   ModuleInstallation? installation;
   String? assignedSerial = _serial;

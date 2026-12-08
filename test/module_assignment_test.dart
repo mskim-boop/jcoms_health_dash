@@ -22,6 +22,7 @@ class FakeHub {
   var learnPolls = 0;
   Map<String, dynamic>? rollout;
   final uploads = <List<int>>[];
+  final wifi = <String, Map<String, dynamic>>{};
 
   String get url => 'http://127.0.0.1:${server.port}';
 
@@ -68,9 +69,74 @@ class FakeHub {
           !(action == 'install' ||
               action == 'uninstall' ||
               action == 'learn' ||
-              action == 'all')) {
+              action == 'all' ||
+              action == 'wifi' ||
+              action == 'scan')) {
         status = 403;
         body = {'error': 'missing header'};
+      } else if (action == 'scan') {
+        posts.add({'route': path, ...json});
+        body = json['serial'] == 'HRS-2026-0001'
+            ? {
+                'serial': json['serial'],
+                'networks': [
+                  {
+                    'ssid': 'office',
+                    'rssi': -45,
+                    'channel': 8,
+                    'secured': true,
+                  },
+                  {
+                    'ssid': 'guest',
+                    'rssi': -80,
+                    'channel': 1,
+                    'secured': false,
+                  },
+                ],
+              }
+            : null;
+        if (body == null) {
+          status = 400;
+          body = {'error': 'module is not connected'};
+        }
+      } else if (action == 'wifi') {
+        posts.add({'route': path, ...json});
+        final networks = json['networks'] as List<dynamic>;
+        if (networks.isEmpty || networks.length > 3) {
+          status = 400;
+          body = {'error': 'networks: 1 to 3 Wi-Fi networks'};
+        } else {
+          body = [
+            for (final serial in json['serials'] as List<dynamic>)
+              wifi[serial as String] = {
+                'serial': serial,
+                'wanted': {
+                  'id': 'a1b2c3d4',
+                  'state': 'pending',
+                  'detail': null,
+                  'networks': [
+                    for (final n in networks.cast<Map<String, dynamic>>())
+                      {
+                        'ssid': n['ssid'],
+                        'password': !n.containsKey('password')
+                            ? 'keep'
+                            : n['password'] == ''
+                            ? 'open'
+                            : 'set',
+                      },
+                  ],
+                },
+                'module': {
+                  'online': true,
+                  'ssid': 'office',
+                  'network': 1,
+                  'count': 1,
+                  'rssi': -51,
+                  'at': '2026-12-08 15:00:00',
+                },
+              },
+          ];
+        }
       } else if (action == 'all') {
         posts.add({'route': path, ...json});
         if (json['path'] != 'C:/hub/firmware/hrs_com3_wifi.bin') {
@@ -141,6 +207,11 @@ class FakeHub {
             'installation': e.value == null ? null : values[e.key],
           },
       ];
+    } else if (path == '/api/wifi') {
+      final serial = request.uri.queryParameters['serial'];
+      body = serial == null
+          ? wifi.values.toList()
+          : wifi[serial] ?? {'serial': serial, 'wanted': null, 'module': null};
     } else if (path == '/api/ota/all') {
       if (rollout == null) {
         status = 404;
@@ -384,6 +455,75 @@ void main() {
     ]);
     expect(status.modules.first.progress, 0.5);
     expect(status.count('pending'), 1);
+    controller.dispose();
+  });
+
+  test('module answers are explained in Korean', () {
+    expect(
+      HubClient.explainHubError('module: WIFI_SCAN_FAILED'),
+      '모듈이 Wi‑Fi 검색에 실패했습니다. 다시 시도해 주세요.',
+    );
+  });
+
+  test('module Wi-Fi: store a list, read it back without passwords', () async {
+    final controller = DashboardController(
+      patientRepository: _Patients(),
+      assignmentStore: AssignmentStore(directory: dir),
+    );
+    await controller.init();
+    final none = await controller.moduleWifi('HRS-2026-0001');
+    expect((none.wantedState, none.hasReport), (null, false));
+    await expectLater(
+      controller.setModuleWifi(['HRS-2026-0001'], []),
+      throwsA(
+        isA<StateError>().having(
+          (e) => e.message,
+          'message',
+          'Wi‑Fi는 1~3개까지 입력할 수 있습니다.',
+        ),
+      ),
+    );
+    final saved = await controller.setModuleWifi(
+      ['HRS-2026-0001', 'HRS-2026-0002'],
+      const [
+        WifiNetworkInput('ward-3f', 'secret123'),
+        WifiNetworkInput('office'),
+        WifiNetworkInput('guest', ''),
+      ],
+    );
+    expect(saved.map((w) => w.serial), ['HRS-2026-0001', 'HRS-2026-0002']);
+    expect(hub.posts.last['networks'], [
+      {'ssid': 'ward-3f', 'password': 'secret123'},
+      {'ssid': 'office'}, // left out: the hub or the module keeps it
+      {'ssid': 'guest', 'password': ''},
+    ]);
+    final one = await controller.moduleWifi('HRS-2026-0001');
+    expect(one.wantedState, 'pending');
+    expect(one.wantedNetworks.map((n) => (n.ssid, n.password)), [
+      ('ward-3f', 'set'),
+      ('office', 'keep'),
+      ('guest', 'open'),
+    ]);
+    expect(
+      (one.ssid, one.rssi, one.network, one.hasReport),
+      ('office', -51, 1, true),
+    );
+    expect((await controller.allModuleWifi()).length, 2);
+    final seen = await controller.scanModuleWifi('HRS-2026-0001');
+    expect(seen.map((n) => (n.ssid, n.rssi, n.secured)), [
+      ('office', -45, true),
+      ('guest', -80, false),
+    ]);
+    await expectLater(
+      controller.scanModuleWifi('HRS-2026-0002'),
+      throwsA(
+        isA<StateError>().having(
+          (e) => e.message,
+          'message',
+          startsWith('모듈이 허브에 연결되어 있지 않습니다.'),
+        ),
+      ),
+    );
     controller.dispose();
   });
 

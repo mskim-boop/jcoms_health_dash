@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import '../models/monitor_settings.dart';
 import '../state/dashboard_controller.dart';
 import '../theme/app_theme.dart';
+import 'module_wifi_dialog.dart';
 
 Future<void> showGlobalSettings(
   BuildContext context,
@@ -256,20 +257,32 @@ class _GlobalSettingsState extends State<_GlobalSettings>
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Row(
+                    Row(
                       children: [
-                        Icon(
+                        const Icon(
                           Icons.settings_outlined,
                           color: AppColors.floorBtnSelected,
                         ),
-                        SizedBox(width: 10),
-                        Text(
+                        const SizedBox(width: 10),
+                        const Text(
                           '전체 설정',
                           style: TextStyle(
                             fontSize: 23,
                             fontWeight: FontWeight.w800,
                           ),
                         ),
+                        const Spacer(),
+                        if (widget.controller.isLive)
+                          TextButton.icon(
+                            onPressed: _saving
+                                ? null
+                                : () => showModuleWifiBatch(
+                                    context,
+                                    widget.controller,
+                                  ),
+                            icon: const Icon(Icons.wifi, size: 18),
+                            label: const Text('모듈 Wi-Fi'),
+                          ),
                       ],
                     ),
                     TabBar(
