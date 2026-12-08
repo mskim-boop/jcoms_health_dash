@@ -55,6 +55,14 @@ class DashboardController extends ChangeNotifier {
     return null;
   }
 
+  /// Installation values of the module on a bed, if any.
+  ModuleInstallation? moduleInstallation(String bedLabel) {
+    for (final module in _modules) {
+      if (module.label == bedLabel) return module.installation;
+    }
+    return null;
+  }
+
   HubClient? get _hubClient {
     final url = _settings.hubUrl;
     if (url == null) return null;
@@ -78,19 +86,38 @@ class DashboardController extends ChangeNotifier {
     }
   }
 
-  /// Attach [serial] to [bed] (empty: detach the bed's current module).
-  Future<void> assignModule(Bed bed, String serial) => _queueSave(() async {
+  /// Install [serial] on [bed] with [installation] values (empty serial:
+  /// uninstall the bed's module). Nothing is sent when the module and the
+  /// values are unchanged; changed values start a new installation record.
+  Future<void> assignModule(
+    Bed bed,
+    String serial, [
+    ModuleInstallation? installation,
+  ]) => _queueSave(() async {
     final hub = _hubClient;
     if (hub == null) throw StateError('실시간 허브가 설정되지 않았습니다.');
     final current = moduleSerial(bed.label);
-    if (serial == (current ?? '')) return;
+    final now = moduleInstallation(bed.label);
+    if (serial == (current ?? '') &&
+        (serial.isEmpty ||
+            installation == null ||
+            installation.sameValues(now))) {
+      return;
+    }
     if (serial.isEmpty) {
       await hub.unassign(current!);
     } else {
       if (!HubClient.serialPattern.hasMatch(serial)) {
         throw StateError('모듈 시리얼은 HRS-2026-0001 형식입니다.');
       }
-      await hub.assign(serial, bed.room, bed.bedNo);
+      await hub.install(
+        serial,
+        bed.room,
+        bed.bedNo,
+        installation ??
+            (serial == current ? now : null) ??
+            const ModuleInstallation(),
+      );
     }
     await _refreshModules();
     await _vitals.refresh();

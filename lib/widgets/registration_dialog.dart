@@ -36,6 +36,10 @@ Future<void> showBedRegistrationDialog(BuildContext context, Bed bed) async {
   final live = controller.isLive;
   final currentModule = controller.moduleSerial(bed.label) ?? '';
   var module = currentModule;
+  final installed = controller.moduleInstallation(bed.label);
+  final install = <_InstallField, String>{
+    for (final field in _InstallField.values) field: field.read(installed),
+  };
   final free = [
     for (final m in controller.modules)
       if (m.label == null) m.serial,
@@ -93,6 +97,24 @@ Future<void> showBedRegistrationDialog(BuildContext context, Bed bed) async {
                 : '배정되지 않은 모듈: ${free.join(', ')}',
             style: recordSecondaryStyle,
           ),
+        if (live)
+          Text(
+            installed?.installedAt == null
+                ? '설치 정보 (값을 바꾸면 새 설치 기록으로 저장됩니다)'
+                : '설치 정보 · ${installed!.installedAt} 설치 '
+                      '(값을 바꾸면 새 설치 기록으로 저장됩니다)',
+            style: recordSecondaryStyle,
+          ),
+        if (live)
+          for (final field in _InstallField.values)
+            ManagementField(
+              label: field.label,
+              initial: install[field]!,
+              maxLength: field.maxLength,
+              lines: field == _InstallField.note ? 2 : 1,
+              validator: field.validate,
+              onSaved: (value) => install[field] = value.trim(),
+            ),
       ],
       save: () async {
         await controller.saveAssignment(
@@ -110,7 +132,13 @@ Future<void> showBedRegistrationDialog(BuildContext context, Bed bed) async {
             notes: value(_PatientField.notes),
           ),
         );
-        if (live) await controller.assignModule(bed, module);
+        if (live) {
+          await controller.assignModule(
+            bed,
+            module,
+            _InstallField.build(install),
+          );
+        }
       },
       clearAssignment: bed.isVacant
           ? null
@@ -121,5 +149,75 @@ Future<void> showBedRegistrationDialog(BuildContext context, Bed bed) async {
     ScaffoldMessenger.of(
       context,
     ).showSnackBar(const SnackBar(content: Text('환자 정보를 저장했습니다.')));
+  }
+}
+
+/// Installation values asked in the dialog (hub `POST /api/install`).
+enum _InstallField {
+  height('설치 높이 (cm)', 6, 0, 1000),
+  tilt('기울기 (°, 아래쪽 -)', 6, -90, 90),
+  distance('침대와 거리 (cm)', 6, 0, 2000),
+  mount('설치 방식 (벽 / 천장 / 스탠드 / 기타)', 4),
+  position('설치 위치', 120),
+  installer('설치자', 40),
+  note('설치 메모', 200);
+
+  const _InstallField(this.label, this.maxLength, [this.low, this.high]);
+
+  final String label;
+  final int maxLength;
+  final double? low;
+  final double? high;
+
+  bool get isNumber => low != null;
+
+  static String _text(double? v) => v == null
+      ? ''
+      : v == v.roundToDouble()
+      ? v.toInt().toString()
+      : v.toString();
+
+  String read(ModuleInstallation? i) => switch (this) {
+    height => _text(i?.heightCm),
+    tilt => _text(i?.tiltDeg),
+    distance => _text(i?.distanceCm),
+    mount => ModuleInstallation.mounts[i?.mount] ?? '',
+    position => i?.position ?? '',
+    installer => i?.installer ?? '',
+    note => i?.note ?? '',
+  };
+
+  String? validate(String raw) {
+    final value = raw.trim();
+    if (value.isEmpty) return null;
+    if (isNumber) {
+      final n = double.tryParse(value);
+      return n == null || n < low! || n > high!
+          ? '${_text(low)} ~ ${_text(high)} 사이 숫자로 입력해 주세요.'
+          : null;
+    }
+    if (this == mount && !ModuleInstallation.mounts.containsValue(value)) {
+      return '벽, 천장, 스탠드, 기타 중 하나로 입력해 주세요.';
+    }
+    return null;
+  }
+
+  static ModuleInstallation build(Map<_InstallField, String> v) {
+    double? number(_InstallField f) =>
+        v[f]!.isEmpty ? null : double.parse(v[f]!);
+    String? text(_InstallField f) => v[f]!.isEmpty ? null : v[f];
+    final mount = v[_InstallField.mount]!;
+    return ModuleInstallation(
+      heightCm: number(height),
+      tiltDeg: number(tilt),
+      distanceCm: number(distance),
+      mount: ModuleInstallation.mounts.entries
+          .where((e) => e.value == mount)
+          .map((e) => e.key)
+          .firstOrNull,
+      position: text(position),
+      installer: text(installer),
+      note: text(note),
+    );
   }
 }

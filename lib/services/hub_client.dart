@@ -1,6 +1,68 @@
 import 'dart:convert';
 import 'dart:io';
 
+/// Installation values of a module on a bed (hub `installations` table).
+class ModuleInstallation {
+  const ModuleInstallation({
+    this.heightCm,
+    this.tiltDeg,
+    this.distanceCm,
+    this.mount,
+    this.position,
+    this.installer,
+    this.note,
+    this.installedAt,
+  });
+
+  /// Mount codes of the hub and their Korean names.
+  static const mounts = {
+    'wall': '벽',
+    'ceiling': '천장',
+    'stand': '스탠드',
+    'other': '기타',
+  };
+
+  final double? heightCm;
+  final double? tiltDeg;
+  final double? distanceCm;
+  final String? mount;
+  final String? position;
+  final String? installer;
+  final String? note;
+
+  /// Set by the hub (`YYYY-MM-DD HH:MM:SS`).
+  final String? installedAt;
+
+  static double? _number(Object? v) => v is num ? v.toDouble() : null;
+
+  factory ModuleInstallation.fromJson(Map<String, dynamic> json) =>
+      ModuleInstallation(
+        heightCm: _number(json['heightCm']),
+        tiltDeg: _number(json['tiltDeg']),
+        distanceCm: _number(json['distanceCm']),
+        mount: json['mount'] as String?,
+        position: json['position'] as String?,
+        installer: json['installer'] as String?,
+        note: json['note'] as String?,
+        installedAt: json['installedAt'] as String?,
+      );
+
+  Map<String, Object> toJson() => {
+    'heightCm': ?heightCm,
+    'tiltDeg': ?tiltDeg,
+    'distanceCm': ?distanceCm,
+    'mount': ?mount,
+    'position': ?position,
+    'installer': ?installer,
+    'note': ?note,
+  };
+
+  /// Same values (the installation time is not compared).
+  bool sameValues(ModuleInstallation? other) =>
+      jsonEncode(toJson()) ==
+      jsonEncode((other ?? const ModuleInstallation()).toJson());
+}
+
 /// One HRS module as the MedicalRadar hub reports it (`GET /api/devices`).
 class HubModule {
   const HubModule({
@@ -8,20 +70,29 @@ class HubModule {
     required this.online,
     this.label,
     this.lastSeen,
+    this.installation,
   });
 
   final String serial;
   final bool online;
 
-  /// Assigned bed as `<room>-<bedNo>`, or null.
+  /// Bed it is installed on now as `<room>-<bedNo>`, or null.
   final String? label;
   final String? lastSeen;
+
+  /// Current installation values, or null when not installed.
+  final ModuleInstallation? installation;
 
   factory HubModule.fromJson(Map<String, dynamic> json) => HubModule(
     serial: json['serial'] as String,
     online: json['online'] == true,
     label: json['label'] as String?,
     lastSeen: json['lastSeen'] as String?,
+    installation: json['installation'] is Map<String, dynamic>
+        ? ModuleInstallation.fromJson(
+            json['installation'] as Map<String, dynamic>,
+          )
+        : null,
   );
 }
 
@@ -64,18 +135,22 @@ class HubClient {
     ];
   }
 
-  /// Put [serial] on room-bed; a module already there is unassigned by the hub.
-  Future<void> assign(String serial, String room, int bedNo) => _call(
-    'POST',
-    '/api/assign',
-    {'serial': serial, 'room': room, 'bedNo': bedNo},
-  );
-
-  Future<void> unassign(String serial) => _call('POST', '/api/assign', {
+  /// Install [serial] on room-bed from now on with [values]; the hub ends the
+  /// module's previous installation and the bed's current one.
+  Future<void> install(
+    String serial,
+    String room,
+    int bedNo, [
+    ModuleInstallation values = const ModuleInstallation(),
+  ]) => _call('POST', '/api/install', {
     'serial': serial,
-    'room': null,
-    'bedNo': null,
+    'room': room,
+    'bedNo': bedNo,
+    ...values.toJson(),
   });
+
+  Future<void> unassign(String serial) =>
+      _call('POST', '/api/uninstall', {'serial': serial});
 
   void close() => _client.close(force: true);
 }

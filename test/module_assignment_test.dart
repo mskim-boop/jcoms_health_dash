@@ -9,13 +9,14 @@ import 'package:rhc_monitor/services/hub_client.dart';
 import 'package:rhc_monitor/services/patient_repository.dart';
 import 'package:rhc_monitor/state/dashboard_controller.dart';
 
-/// Minimal hub: modules, assignment rules of hub_store.assign, live rows.
+/// Minimal hub: modules, installation rules of hub_store.install, live rows.
 class FakeHub {
   late HttpServer server;
   final assigned = <String, String?>{
     'HRS-2026-0001': null,
     'HRS-2026-0002': null,
   };
+  final values = <String, Map<String, dynamic>>{};
   final posts = <Map<String, dynamic>>[];
 
   String get url => 'http://127.0.0.1:${server.port}';
@@ -33,24 +34,38 @@ class FakeHub {
       final json =
           jsonDecode(await utf8.decoder.bind(request).join())
               as Map<String, dynamic>;
-      if (request.headers.value('X-MedicalRadar-Action') != 'assign') {
+      final action = path.split('/').last;
+      if (request.headers.value('X-MedicalRadar-Action') != action ||
+          !(action == 'install' || action == 'uninstall')) {
         status = 403;
         body = {'error': 'missing header'};
       } else {
-        posts.add(json);
-        final label = json['room'] == null
+        posts.add({...json, 'path': path});
+        final serial = json['serial'] as String;
+        final label = action == 'uninstall'
             ? null
             : '${json['room']}-${json['bedNo']}';
         if (label != null) {
           assigned.updateAll((serial, l) => l == label ? null : l);
         }
-        assigned[json['serial'] as String] = label;
+        assigned[serial] = label;
+        values[serial] = {
+          for (final e in json.entries)
+            if (!const {'serial', 'room', 'bedNo'}.contains(e.key))
+              e.key: e.value,
+          'installedAt': '2026-12-08 11:00:00',
+        };
         body = {'ok': true};
       }
     } else if (path == '/api/devices') {
       body = [
         for (final e in assigned.entries)
-          {'serial': e.key, 'online': true, 'label': e.value},
+          {
+            'serial': e.key,
+            'online': true,
+            'label': e.value,
+            'installation': e.value == null ? null : values[e.key],
+          },
       ];
     } else if (path == '/api/live') {
       body = [
@@ -116,9 +131,20 @@ void main() {
     await dir.delete(recursive: true);
   });
 
-  test('client lists modules and assigns with the action header', () async {
+  test('client lists modules and installs with the action header', () async {
     final client = HubClient(hub.url);
-    await client.assign('HRS-2026-0001', '302', 1);
+    await client.install(
+      'HRS-2026-0001',
+      '302',
+      1,
+      const ModuleInstallation(heightCm: 210, mount: 'wall', installer: '김'),
+    );
+    expect(hub.posts.last['path'], '/api/install');
+    expect(hub.posts.last['heightCm'], 210);
+    expect(
+      hub.posts.last.containsKey('tiltDeg'),
+      isFalse,
+    ); // empty values are not sent
     final modules = await client.modules();
     expect(
       modules.firstWhere((m) => m.serial == 'HRS-2026-0001').label,
@@ -126,7 +152,40 @@ void main() {
     );
     await client.unassign('HRS-2026-0001');
     expect(hub.assigned['HRS-2026-0001'], isNull);
+    expect(hub.posts.last['path'], '/api/uninstall');
     client.close();
+  });
+
+  test('installation values: kept, changed, and read back', () async {
+    final controller = DashboardController(
+      patientRepository: _Patients(),
+      assignmentStore: AssignmentStore(directory: dir),
+    );
+    await controller.init();
+    final bed1 = controller.allBeds.firstWhere((b) => b.label == '302-1');
+    const values = ModuleInstallation(
+      heightCm: 210,
+      tiltDeg: -30,
+      mount: 'ceiling',
+      position: '침대 머리맡',
+    );
+    await controller.assignModule(bed1, 'HRS-2026-0001', values);
+    final read = controller.moduleInstallation('302-1')!;
+    expect(read.sameValues(values), isTrue);
+    expect(read.installedAt, '2026-12-08 11:00:00');
+    final sent = hub.posts.length;
+    await controller.assignModule(bed1, 'HRS-2026-0001', values);
+    await controller.assignModule(bed1, 'HRS-2026-0001'); // no values: keep
+    expect(hub.posts.length, sent);
+    await controller.assignModule(
+      bed1,
+      'HRS-2026-0001',
+      const ModuleInstallation(heightCm: 220, mount: 'ceiling'),
+    );
+    expect(hub.posts.length, sent + 1); // changed values: new installation
+    expect(controller.moduleInstallation('302-1')!.heightCm, 220);
+    expect(controller.moduleInstallation('302-1')!.position, isNull);
+    controller.dispose();
   });
 
   test('controller attaches, moves and detaches modules', () async {
