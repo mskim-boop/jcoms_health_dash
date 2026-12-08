@@ -2,6 +2,9 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
+import 'package:provider/provider.dart';
+
+import '../state/dashboard_controller.dart';
 
 import '../theme/app_theme.dart';
 
@@ -42,6 +45,7 @@ class DashboardToolbar extends StatelessWidget {
             runSpacing: 6,
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
+              const _SourceStatus(),
               const _DashboardClock(),
               OutlinedButton.icon(
                 onPressed: onAlerts,
@@ -114,6 +118,39 @@ class _DashboardClockState extends State<_DashboardClock> {
           ),
         ),
       ],
+    );
+  }
+}
+
+/// Live hub link state; hidden while recorded CSV is played back.
+class _SourceStatus extends StatelessWidget {
+  const _SourceStatus();
+
+  @override
+  Widget build(BuildContext context) {
+    final (live, error) = context.select(
+      (DashboardController c) => (c.isLive, c.liveError),
+    );
+    if (!live) return const SizedBox.shrink();
+    final ok = error == null;
+    final color = ok ? const Color(0xFF126649) : const Color(0xFFAA2735);
+    return Tooltip(
+      message: error ?? '허브에서 실시간 값을 받고 있습니다.',
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(ok ? Icons.sensors : Icons.sensors_off, size: 18, color: color),
+          const SizedBox(width: 6),
+          Text(
+            ok ? '실시간 수신' : '허브 연결 끊김',
+            style: TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w700,
+              color: color,
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

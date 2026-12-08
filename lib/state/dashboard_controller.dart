@@ -11,25 +11,42 @@ import '../models/monitor_settings.dart';
 import '../models/vital_row.dart';
 import '../services/assignment_store.dart';
 import '../services/patient_repository.dart';
+import '../services/live_vital_service.dart';
 import '../services/vital_data_service.dart';
+import '../services/vital_source.dart';
 
 const kRotationTick = Duration(seconds: 10);
 const kResumeDelay = Duration(seconds: 20);
 
+/// How often live values are fetched from the MedicalRadar hub.
+const kLiveTick = Duration(seconds: 2);
+
 class DashboardController extends ChangeNotifier {
   DashboardController({
     PatientRepository? patientRepository,
-    VitalDataService? vitalDataService,
+    VitalSource? vitalDataService,
     AssignmentStore? assignmentStore,
     DateTime Function()? clock,
   }) : _clock = clock ?? DateTime.now,
        _patientRepository = patientRepository ?? PatientRepository(),
+       _sourceInjected = vitalDataService != null,
        _vitals = vitalDataService ?? VitalDataService(),
        _assignmentStore = assignmentStore ?? AssignmentStore();
 
   final DateTime Function() _clock;
   final PatientRepository _patientRepository;
-  final VitalDataService _vitals;
+  final bool _sourceInjected;
+  VitalSource _vitals;
+
+  /// True while values come from the hub instead of recorded CSV.
+  bool get isLive => _vitals.isLive;
+
+  /// Hub connection problem to show on screen, or null.
+  String? get liveError => _vitals.error;
+
+  VitalSource _sourceFor(MonitorSettings settings) => settings.hubUrl == null
+      ? VitalDataService()
+      : LiveVitalService(settings.hubUrl!);
   final AssignmentStore _assignmentStore;
   final _sourceBeds = <String, Bed>{};
   RoomLayout _sourceRooms = {};
@@ -206,6 +223,10 @@ class DashboardController extends ChangeNotifier {
       } catch (_) {
         throw const FormatException('저장된 전체 설정을 읽지 못했습니다.');
       }
+      if (!_sourceInjected && _settings.hubUrl != null) {
+        _vitals.close();
+        _vitals = _sourceFor(_settings);
+      }
       for (final entry in await _assignmentStore.loadAlertEntries()) {
         _applyEntry(entry);
       }
@@ -228,9 +249,7 @@ class DashboardController extends ChangeNotifier {
         final numbers = layout.putIfAbsent(bed.room, () => []);
         if (!numbers.contains(bed.bedNo)) numbers.add(bed.bedNo);
       }
-      _settings = MonitorSettings(
-        heart: _settings.heart,
-        breath: _settings.breath,
+      _settings = _settings.copyWith(
         floorOverrides: {
           for (final floor in _settings.floorOverrides.keys)
             floor: {
@@ -284,7 +303,23 @@ class DashboardController extends ChangeNotifier {
   }
 
   void _startPlayback() {
-    if (_disposed || _timer != null || _vitals.maxRowCount == 0) return;
+    if (_disposed || _timer != null) return;
+    if (_vitals.isLive) {
+      _timer = Timer.periodic(kLiveTick, (_) {
+        unawaited(
+          _queueSave(() async {
+            if (_disposed) return;
+            await _vitals.refresh();
+            _alerts = null;
+            _measurements = null;
+            await _scanAlerts();
+            if (!_disposed) notifyListeners();
+          }),
+        );
+      });
+      return;
+    }
+    if (_vitals.maxRowCount == 0) return;
     _timer = Timer.periodic(const Duration(seconds: 5), (_) {
       unawaited(
         _queueSave(() async {
@@ -319,6 +354,12 @@ class DashboardController extends ChangeNotifier {
       throw StateError(
         '${bed.label} 침상에 환자가 배정되어 있습니다. 호실 설정에서 배정을 해제한 뒤 줄여 주세요.',
       );
+    }
+    if (!_sourceInjected && next.hubUrl != _settings.hubUrl) {
+      _timer?.cancel();
+      _timer = null;
+      _vitals.close();
+      _vitals = _sourceFor(next);
     }
     await _vitals.preload(layout.keys, layout);
     await _assignmentStore.saveSettings(next);
@@ -368,11 +409,23 @@ class DashboardController extends ChangeNotifier {
     }).toList();
   }
 
-  List<VitalRow> _rowsOf(String label) =>
-      _assignmentRows[label] ?? _vitals.rowsOf(label);
+  List<VitalRow> _rowsOf(String label) {
+    if (_vitals.isLive) {
+      // Live rows keep growing, so filter by the assignment start on each read.
+      final since = _beds[label]?.measurementsSince;
+      final rows = _vitals.rowsOf(label);
+      if (since == null) return rows;
+      return rows.where((row) {
+        final time = row.recordedAt;
+        return time != null && !time.isBefore(since);
+      }).toList();
+    }
+    return _assignmentRows[label] ?? _vitals.rowsOf(label);
+  }
 
   VitalRow? vitalFor(Bed bed) {
     if (bed.isVacant) return null;
+    if (_vitals.isLive) return _vitals.current(bed.label, 0);
     final rows = _rowsOf(bed.label);
     return rows.isEmpty ? null : rows[_cursor % rows.length];
   }
@@ -381,6 +434,7 @@ class DashboardController extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     _timer?.cancel();
+    _vitals.close();
     super.dispose();
   }
 }

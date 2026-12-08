@@ -181,8 +181,16 @@ class _PatientReadingsState extends State<_PatientReadings> {
                                     : _timestampMillis)
                                 .format(reading.recordedAt),
                           ),
-                          Text('${reading.heart} bpm'),
-                          Text('${reading.breath} rpm'),
+                          Text(
+                            reading.heart.isFinite
+                                ? '${reading.heart} bpm'
+                                : '— bpm',
+                          ),
+                          Text(
+                            reading.breath.isFinite
+                                ? '${reading.breath} rpm'
+                                : '— rpm',
+                          ),
                         ],
                       ),
                 ),
