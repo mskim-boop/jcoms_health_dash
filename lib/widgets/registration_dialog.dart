@@ -10,6 +10,7 @@ import '../services/hub_client.dart';
 import '../state/dashboard_controller.dart';
 import '../theme/app_theme.dart';
 import 'bed_zone_plan.dart';
+import 'module_wifi_dialog.dart';
 
 part 'layout_preset_dialog.dart';
 
@@ -1319,6 +1320,15 @@ class _BedSettingsDialogState extends State<BedSettingsDialog>
         enabled: enabled,
         fieldKey: ValueKey(_installationRevision),
       ),
+      if (_currentSerial.isNotEmpty)
+        ModuleWifiSummary(
+          key: ValueKey(_currentSerial),
+          controller: widget.controller,
+          serial: _currentSerial,
+          bed: widget.bed.label,
+          active: _selectedTab == _learningTab,
+          enabled: enabled,
+        ),
       if (_module == _manual) ...[
         _gap,
         _field(

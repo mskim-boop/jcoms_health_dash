@@ -113,6 +113,24 @@ class DashboardController extends ChangeNotifier {
     return hub.startRollout(await hub.uploadFirmware(bytes, name));
   }
 
+  /// Wi-Fi list and signal of one module (hub database + module report).
+  Future<ModuleWifi> moduleWifi(String serial) => _liveHub.wifi(serial);
+
+  /// Networks the module sees at its bed, strongest first.
+  Future<List<ScannedWifi>> scanModuleWifi(String serial) =>
+      _liveHub.scanWifi(serial);
+
+  /// Wi-Fi of every module the hub knows.
+  Future<List<ModuleWifi>> allModuleWifi() => _liveHub.wifiAll();
+
+  /// Store a Wi-Fi list for [serials]; each module gets it now (it restarts
+  /// on trial and goes back to its previous list if it cannot reach the hub)
+  /// or when it next connects.
+  Future<List<ModuleWifi>> setModuleWifi(
+    List<String> serials,
+    List<WifiNetworkInput> networks,
+  ) => _liveHub.setWifi(serials, networks);
+
   /// Last empty-room learning run of a module and its current geometry.
   Future<({LearnStatus? job, Map<String, double>? geometry})> learnStatus(
     String serial,
