@@ -11,6 +11,7 @@ import '../models/monitor_settings.dart';
 import '../models/vital_row.dart';
 import '../services/assignment_store.dart';
 import '../services/patient_repository.dart';
+import '../services/hub_client.dart';
 import '../services/live_vital_service.dart';
 import '../services/vital_data_service.dart';
 import '../services/vital_source.dart';
@@ -25,17 +26,76 @@ class DashboardController extends ChangeNotifier {
   DashboardController({
     PatientRepository? patientRepository,
     VitalSource? vitalDataService,
+    HubClient Function(String url)? hubClientFactory,
     AssignmentStore? assignmentStore,
     DateTime Function()? clock,
   }) : _clock = clock ?? DateTime.now,
        _patientRepository = patientRepository ?? PatientRepository(),
        _sourceInjected = vitalDataService != null,
+       _hubClientFactory = hubClientFactory ?? HubClient.new,
        _vitals = vitalDataService ?? VitalDataService(),
        _assignmentStore = assignmentStore ?? AssignmentStore();
 
   final DateTime Function() _clock;
   final PatientRepository _patientRepository;
   final bool _sourceInjected;
+  final HubClient Function(String url) _hubClientFactory;
+  HubClient? _hub;
+  List<HubModule> _modules = const [];
+  int _moduleTick = 0;
+
+  /// Modules the hub knows (live mode only).
+  List<HubModule> get modules => _modules;
+
+  /// Serial of the module assigned to a bed, if any.
+  String? moduleSerial(String bedLabel) {
+    for (final module in _modules) {
+      if (module.label == bedLabel) return module.serial;
+    }
+    return null;
+  }
+
+  HubClient? get _hubClient {
+    final url = _settings.hubUrl;
+    if (url == null) return null;
+    if (_hub?.baseUrl != url) {
+      _hub?.close();
+      _hub = _hubClientFactory(url);
+    }
+    return _hub;
+  }
+
+  Future<void> _refreshModules() async {
+    final hub = _hubClient;
+    if (hub == null) {
+      _modules = const [];
+      return;
+    }
+    try {
+      _modules = await hub.modules();
+    } catch (_) {
+      // Keep the last list; the toolbar already reports a hub outage.
+    }
+  }
+
+  /// Attach [serial] to [bed] (empty: detach the bed's current module).
+  Future<void> assignModule(Bed bed, String serial) => _queueSave(() async {
+    final hub = _hubClient;
+    if (hub == null) throw StateError('실시간 허브가 설정되지 않았습니다.');
+    final current = moduleSerial(bed.label);
+    if (serial == (current ?? '')) return;
+    if (serial.isEmpty) {
+      await hub.unassign(current!);
+    } else {
+      if (!HubClient.serialPattern.hasMatch(serial)) {
+        throw StateError('모듈 시리얼은 HRS-2026-0001 형식입니다.');
+      }
+      await hub.assign(serial, bed.room, bed.bedNo);
+    }
+    await _refreshModules();
+    await _vitals.refresh();
+    if (!_disposed) notifyListeners();
+  });
   VitalSource _vitals;
 
   /// True while values come from the hub instead of recorded CSV.
@@ -267,6 +327,7 @@ class DashboardController extends ChangeNotifier {
 
     loading = false;
     if (loadError == null) {
+      await _refreshModules();
       await _scanAlerts();
       if (_disposed) return;
       _startPlayback();
@@ -310,6 +371,7 @@ class DashboardController extends ChangeNotifier {
           _queueSave(() async {
             if (_disposed) return;
             await _vitals.refresh();
+            if (_moduleTick++ % 5 == 0) await _refreshModules();
             _alerts = null;
             _measurements = null;
             await _scanAlerts();
@@ -435,6 +497,7 @@ class DashboardController extends ChangeNotifier {
     _disposed = true;
     _timer?.cancel();
     _vitals.close();
+    _hub?.close();
     super.dispose();
   }
 }
