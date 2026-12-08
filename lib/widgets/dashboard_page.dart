@@ -262,7 +262,8 @@ class _DashboardPageState extends State<DashboardPage> {
                 DashboardToolbar(
                   onAlerts: () => _openAlerts(controller),
                   onSettings: () => showGlobalSettings(context, controller),
-                  onFirmwareUpdate: () => showFirmwareRolloutDialog(context, controller),
+                  onFirmwareUpdate: () =>
+                      showFirmwareRolloutDialog(context, controller),
                 ),
                 SizedBox(height: compactHeader ? 7 : 14),
                 _DashboardHeader(

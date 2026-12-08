@@ -272,9 +272,13 @@ class HubClient {
       'image has no wireless-update support':
           '이 펌웨어는 무선 업데이트를 지원하지 않아 설치 후 되돌릴 수 없습니다. 다른 파일을 선택해 주세요.',
       'image is ': '펌웨어 파일이 너무 큽니다.',
+      'body larger than': '펌웨어 파일이 너무 큽니다.',
     };
     for (final entry in firmware.entries) {
       if (message.startsWith(entry.key)) return entry.value;
+    }
+    if (message.contains('may not use this hub')) {
+      return '이 PC는 허브 사용이 허용되지 않았습니다. 허브를 --api-allow에 이 PC 주소를 넣어 다시 시작해 주세요.';
     }
     if (message.startsWith('geometry')) {
       return '침대 배치 값이 올바르지 않습니다. 기본값으로 되돌린 뒤 다시 배치해 주세요.';
@@ -372,6 +376,32 @@ class HubClient {
       if (error.message.contains('(404)')) return null;
       rethrow;
     }
+  }
+
+  /// Send a firmware image to the hub, which keeps it on its own PC; the
+  /// answer's path is what [startRollout] takes. Works for a dashboard on
+  /// another PC too.
+  Future<String> uploadFirmware(List<int> bytes, String name) async {
+    final request = await _client
+        .openUrl('POST', Uri.parse('$baseUrl/api/firmware'))
+        .timeout(const Duration(seconds: 3));
+    request.headers
+      ..contentType = ContentType.binary
+      ..contentLength = bytes.length
+      ..set('X-MedicalRadar-Action', 'firmware')
+      ..set('X-File-Name', Uri.encodeComponent(name));
+    request.add(bytes);
+    final response = await request.close().timeout(const Duration(seconds: 60));
+    final text = await response.transform(utf8.decoder).join();
+    final decoded = text.isEmpty ? null : jsonDecode(text);
+    if (response.statusCode != 200) {
+      final message = '${decoded is Map ? decoded['error'] : text}';
+      throw StateError(
+        explainHubError(message) ??
+            '허브 요청 실패 (${response.statusCode}): $message',
+      );
+    }
+    return (decoded as Map<String, dynamic>)['path'] as String;
   }
 
   /// Update every module of the hospital with the firmware file at [path]
