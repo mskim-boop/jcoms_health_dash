@@ -88,38 +88,95 @@ void main() {
   group('live service', () {
     late HttpServer server;
     late List<Map<String, dynamic>> payload;
+    late List<Map<String, dynamic>> history;
+    late int historyCalls;
+    Map<String, String>? historyQuery;
 
     setUp(() async {
       payload = [hubRow()];
       server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      historyCalls = 0;
+      history = [];
       server.listen((request) {
+        final path = request.uri.path;
+        if (path == '/api/history') {
+          historyCalls++;
+          historyQuery = request.uri.queryParameters;
+        }
         request.response
-          ..statusCode = request.uri.path == '/api/live' ? 200 : 404
+          ..statusCode = path == '/api/live' || path == '/api/history'
+              ? 200
+              : 404
           ..headers.contentType = ContentType.json
-          ..write(jsonEncode(payload));
+          ..write(
+            jsonEncode(
+              path == '/api/history'
+                  ? {'serial': 'x', 'rows': history}
+                  : payload,
+            ),
+          );
         request.response.close();
       });
     });
 
     tearDown(() => server.close(force: true));
 
-    test(
-      'refresh keeps the current value and one history row per second',
-      () async {
-        final live = LiveVitalService('http://127.0.0.1:${server.port}');
-        await live.refresh();
-        await live.refresh(); // same timestamp: not duplicated
-        payload = [hubRow(ts: '2026-12-07 16:40:01', heart: 73.0)];
-        await live.refresh();
-        expect(live.error, isNull);
-        expect(live.current('302-1', 0)!.heart, 73.0);
-        expect(live.rowsOf('302-1').map((r) => r.heart), [72.4, 73.0]);
-        payload = [hubRow(online: false)];
-        await live.refresh();
-        expect(live.current('302-1', 0), isNull);
-        live.close();
-      },
-    );
+    test('live seconds are kept as one averaged row per minute', () async {
+      final live = LiveVitalService('http://127.0.0.1:${server.port}');
+      await live.refresh();
+      await live.refresh(); // same timestamp: counted once
+      payload = [hubRow(ts: '2026-12-07 16:40:30', heart: 74.0, breath: null)];
+      await live.refresh();
+      expect(live.error, isNull);
+      expect(live.current('302-1', 0)!.heart, 74.0);
+      expect(live.rowsOf('302-1'), isEmpty); // the minute is not finished
+      payload = [hubRow(ts: '2026-12-07 16:41:00', heart: 80.0)];
+      await live.refresh();
+      final minute = live.rowsOf('302-1').single;
+      expect(minute.recordedAt, DateTime(2026, 12, 7, 16, 40));
+      expect(minute.heart, closeTo(73.2, 1e-9)); // (72.4 + 74.0) / 2
+      expect(minute.resp, 15.2); // the missing breath value is skipped
+      payload = [hubRow(online: false)];
+      await live.refresh();
+      expect(live.current('302-1', 0), isNull);
+      live.close();
+    });
+
+    test('database history is loaded once per bed', () async {
+      history = [
+        {
+          'ts': '2026-12-06 09:00:00',
+          'presence': '재실',
+          'heart': 70.0,
+          'breath': 14.0,
+          'fall': 0,
+        },
+        {
+          'ts': '2026-12-06 09:01:00',
+          'presence': '공실',
+          'heart': null,
+          'breath': null,
+          'fall': 1,
+        },
+        {
+          'ts': '2026-12-06 09:02:00',
+          'presence': '판정중',
+          'heart': null,
+          'breath': null,
+          'fall': 0,
+        },
+      ];
+      final live = LiveVitalService('http://127.0.0.1:${server.port}');
+      await live.refresh();
+      await live.refresh();
+      expect(historyCalls, 1);
+      expect(historyQuery!['step'], '60');
+      expect(historyQuery!['label'], '302-1');
+      final rows = live.rowsOf('302-1');
+      expect(rows.map((r) => r.fall), [LiveFall.normal, LiveFall.suspected]);
+      expect(rows.first.heart, 70.0);
+      live.close();
+    });
 
     test('an unreachable hub clears values and reports an error', () async {
       final live = LiveVitalService('http://127.0.0.1:${server.port}');

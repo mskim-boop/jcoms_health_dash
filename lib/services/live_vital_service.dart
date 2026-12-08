@@ -23,10 +23,15 @@ class LiveVitalService implements VitalSource {
   final _current = <String, VitalRow>{};
   final _history = <String, List<VitalRow>>{};
   final _lastTs = <String, String>{};
+  final _minute = <String, _MinuteAccumulator>{};
+  final _loaded = <String>{};
   String? _error;
 
-  /// Rows kept per bed in memory (one day at 1 Hz).
-  static const historyLimit = 86400;
+  /// Days of per-minute history loaded from the hub database.
+  static const historyDays = 30;
+
+  /// Minute rows kept per bed in memory.
+  static const historyLimit = historyDays * 1440;
 
   @override
   bool get isLive => true;
@@ -81,13 +86,77 @@ class LiveVitalService implements VitalSource {
       final ts = item['ts'] as String;
       if (_lastTs[label] == ts) continue;
       _lastTs[label] = ts;
-      final history = _history.putIfAbsent(label, () => []);
-      history.add(row);
-      if (history.length > historyLimit) {
-        history.removeRange(0, history.length - historyLimit);
-      }
+      final minute = ts.substring(0, 16);
+      final acc = _minute[label];
+      if (acc != null && acc.minute != minute) _append(label, acc.row());
+      (acc != null && acc.minute == minute
+              ? acc
+              : _minute[label] = _MinuteAccumulator(minute))
+          .add(row);
+    }
+    for (final label in _current.keys.where((l) => !_loaded.contains(l))) {
+      _loaded.add(label);
+      await _loadHistory(label);
     }
   }
+
+  /// Per-minute rows from the hub database for the last [historyDays] days.
+  Future<void> _loadHistory(String label) async {
+    final from = DateTime.now().subtract(const Duration(days: historyDays));
+    final stamp =
+        '${from.year.toString().padLeft(4, '0')}-${_two(from.month)}-${_two(from.day)}';
+    try {
+      final request = await _client
+          .getUrl(
+            Uri.parse('$baseUrl/api/history').replace(
+              queryParameters: {
+                'label': label,
+                'from': stamp,
+                'step': '60',
+                'limit': '$historyLimit',
+              },
+            ),
+          )
+          .timeout(const Duration(seconds: 3));
+      final response = await request.close().timeout(
+        const Duration(seconds: 20),
+      );
+      final body = await response.transform(utf8.decoder).join();
+      if (response.statusCode != 200) return;
+      final rows = (jsonDecode(body) as Map<String, dynamic>)['rows'] as List;
+      final loaded = [
+        for (final item in rows.cast<Map<String, dynamic>>())
+          ?rowFromHistory(item),
+      ];
+      // Keep live minutes that arrived while loading.
+      final live = _history[label] ?? const <VitalRow>[];
+      final last = loaded.isEmpty ? null : loaded.last.recordedAt;
+      _history[label] = [
+        ...loaded,
+        for (final row in live)
+          if (last == null || row.recordedAt!.isAfter(last)) row,
+      ];
+    } catch (_) {
+      _loaded.remove(label); // retry on the next refresh
+    }
+  }
+
+  void _append(String label, VitalRow row) {
+    final history = _history.putIfAbsent(label, () => []);
+    history.add(row);
+    if (history.length > historyLimit) {
+      history.removeRange(0, history.length - historyLimit);
+    }
+  }
+
+  static String _two(int n) => n.toString().padLeft(2, '0');
+
+  /// One `/api/history` row (1 Hz or per minute) as a dashboard row.
+  static VitalRow? rowFromHistory(Map<String, dynamic> item) => rowFromHub({
+    ...item,
+    'online': true,
+    'fall': item['fall'] == 1 || item['fall'] == true,
+  });
 
   /// One `/api/live` entry as a dashboard row, or null when there is nothing to show.
   static VitalRow? rowFromHub(Map<String, dynamic> item) {
@@ -113,4 +182,37 @@ class LiveVitalService implements VitalSource {
 
   @override
   void close() => _client.close(force: true);
+}
+
+/// Live 1 Hz rows of one minute, folded like the hub's `step=60` history.
+class _MinuteAccumulator {
+  _MinuteAccumulator(this.minute);
+
+  final String minute;
+  var _fall = LiveFall.absent;
+  var _heart = 0.0, _breath = 0.0;
+  var _hearts = 0, _breaths = 0;
+
+  void add(VitalRow row) {
+    // Any fall wins; then 재실 (0.0) over 공실 (2.5).
+    if (row.fall == LiveFall.suspected ||
+        (_fall != LiveFall.suspected && row.fall < _fall)) {
+      _fall = row.fall;
+    }
+    if (row.heart.isFinite) {
+      _heart += row.heart;
+      _hearts++;
+    }
+    if (row.resp.isFinite) {
+      _breath += row.resp;
+      _breaths++;
+    }
+  }
+
+  VitalRow row() => VitalRow(
+    recordedAt: DateTime.parse('${minute.replaceFirst(' ', 'T')}:00'),
+    fall: _fall,
+    heart: _hearts == 0 ? double.nan : _heart / _hearts,
+    resp: _breaths == 0 ? double.nan : _breath / _breaths,
+  );
 }

@@ -459,7 +459,7 @@ class _DashboardHeader extends StatelessWidget {
           ),
         ),
         Text(
-          '$scope · 저장 기록 재생',
+          '$scope · ${context.select((DashboardController c) => c.isLive) ? '실시간 레이더' : '저장 기록 재생'}',
           style: const TextStyle(
             color: Colors.white,
             fontSize: 15,
