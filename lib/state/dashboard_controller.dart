@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 import '../widgets/dashboard_bed.dart';
 import 'dart:async';
 
@@ -96,10 +97,21 @@ class DashboardController extends ChangeNotifier {
   /// started).
   Future<FirmwareRollout?> firmwareRolloutStatus() => _liveHub.rolloutStatus();
 
-  /// Update every module the hub knows with the firmware at [path], one after
-  /// another; the hub stops at the first failure or roll-back.
-  Future<FirmwareRollout> startFirmwareRollout(String path) =>
-      _liveHub.startRollout(path);
+  /// Update every module the hub knows with the firmware file at [path] on
+  /// this PC, one after another; the hub stops at the first failure or
+  /// roll-back. The file is sent to the hub first, so the dashboard may run on
+  /// another PC than the hub.
+  Future<FirmwareRollout> startFirmwareRollout(String path) async {
+    final hub = _liveHub;
+    final List<int> bytes;
+    try {
+      bytes = await File(path).readAsBytes();
+    } on FileSystemException {
+      throw StateError('펌웨어 파일을 읽을 수 없습니다. 파일 경로를 확인해 주세요.');
+    }
+    final name = path.split(RegExp(r'[\\/]')).last;
+    return hub.startRollout(await hub.uploadFirmware(bytes, name));
+  }
 
   /// Last empty-room learning run of a module and its current geometry.
   Future<({LearnStatus? job, Map<String, double>? geometry})> learnStatus(

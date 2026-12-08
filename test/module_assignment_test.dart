@@ -21,6 +21,7 @@ class FakeHub {
   Map<String, dynamic>? learnJob;
   var learnPolls = 0;
   Map<String, dynamic>? rollout;
+  final uploads = <List<int>>[];
 
   String get url => 'http://127.0.0.1:${server.port}';
 
@@ -33,7 +34,29 @@ class FakeHub {
     final path = request.uri.path;
     Object? body;
     var status = 200;
-    if (request.method == 'POST') {
+    if (request.method == 'POST' && path == '/api/firmware') {
+      // Raw image upload: kept "on the hub PC" under a hub path.
+      final bytes = await request.fold<List<int>>([], (a, b) => a..addAll(b));
+      final name = Uri.decodeComponent(
+        request.headers.value('X-File-Name') ?? 'firmware.bin',
+      );
+      if (request.headers.value('X-MedicalRadar-Action') != 'firmware' ||
+          request.headers.contentType?.mimeType != 'application/octet-stream' ||
+          request.contentLength != bytes.length) {
+        status = 403;
+        body = {'error': 'missing header'};
+      } else if (bytes.isEmpty || bytes.first != 0xE9) {
+        status = 400;
+        body = {'error': 'not an ESP32 application image (.bin)'};
+      } else {
+        uploads.add(bytes);
+        body = {
+          'path': 'C:/hub/firmware/$name',
+          'size': bytes.length,
+          'sha256': '00',
+        };
+      }
+    } else if (request.method == 'POST') {
       // Like the real hub (hub_api.py), read only Content-Length bytes: a
       // chunked body arrives there as an empty one.
       final text = await utf8.decoder.bind(request).join();
@@ -50,7 +73,7 @@ class FakeHub {
         body = {'error': 'missing header'};
       } else if (action == 'all') {
         posts.add({'route': path, ...json});
-        if (json['path'] != 'C:/fw/hrs_com3_wifi.bin') {
+        if (json['path'] != 'C:/hub/firmware/hrs_com3_wifi.bin') {
           status = 400;
           body = {'error': 'not an ESP32 application image (.bin)'};
         } else {
@@ -320,8 +343,13 @@ void main() {
     );
     await controller.init();
     expect(await controller.firmwareRolloutStatus(), isNull);
+    // A file of this PC: the dashboard sends it to the hub (which may run on
+    // another PC) and starts the update with the hub's own path.
+    final readme = File('${dir.path}/readme.txt')..writeAsStringSync('hello');
+    final image = File('${dir.path}/hrs_com3_wifi.bin')
+      ..writeAsBytesSync([0xE9, ...List.filled(5000, 7)]);
     await expectLater(
-      controller.startFirmwareRollout('C:/fw/readme.txt'),
+      controller.startFirmwareRollout(readme.path),
       throwsA(
         isA<StateError>().having(
           (e) => e.message,
@@ -330,13 +358,23 @@ void main() {
         ),
       ),
     );
-    final started = await controller.startFirmwareRollout(
-      'C:/fw/hrs_com3_wifi.bin',
+    await expectLater(
+      controller.startFirmwareRollout('${dir.path}/missing.bin'),
+      throwsA(
+        isA<StateError>().having(
+          (e) => e.message,
+          'message',
+          '펌웨어 파일을 읽을 수 없습니다. 파일 경로를 확인해 주세요.',
+        ),
+      ),
     );
+    expect(hub.rollout, isNull); // nothing started by the refused files
+    final started = await controller.startFirmwareRollout(image.path);
     expect((started.running, started.file), (true, 'hrs_com3_wifi.bin'));
+    expect(hub.uploads.single, image.readAsBytesSync());
     expect(hub.posts.last, {
       'route': '/api/ota/all',
-      'path': 'C:/fw/hrs_com3_wifi.bin',
+      'path': 'C:/hub/firmware/hrs_com3_wifi.bin',
     }); // the body arrived (sized, not chunked)
     final status = (await controller.firmwareRolloutStatus())!;
     expect(status.current, 'HRS-2026-0001');
