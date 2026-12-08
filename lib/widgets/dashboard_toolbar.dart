@@ -13,67 +13,91 @@ class DashboardToolbar extends StatelessWidget {
     super.key,
     required this.onAlerts,
     required this.onSettings,
+    required this.onFirmwareUpdate,
   });
 
   final VoidCallback onAlerts;
   final VoidCallback onSettings;
+  final VoidCallback onFirmwareUpdate;
 
   @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 8),
-      decoration: BoxDecoration(
-        color: AppColors.cardBg,
-        border: Border.all(color: AppColors.cardBorder),
-        borderRadius: BorderRadius.circular(16),
-      ),
-      child: Wrap(
-        alignment: WrapAlignment.spaceBetween,
-        crossAxisAlignment: WrapCrossAlignment.center,
-        spacing: 16,
-        runSpacing: 6,
-        children: [
-          Image.asset(
-            'assets/icons/jcoms.png',
-            width: 145,
-            height: 38,
-            fit: BoxFit.contain,
-            semanticLabel: 'JCOMS',
-          ),
-          Wrap(
-            spacing: 14,
-            runSpacing: 6,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              const _SourceStatus(),
-              const _DashboardClock(),
-              OutlinedButton.icon(
-                onPressed: onAlerts,
-                style: OutlinedButton.styleFrom(
-                  foregroundColor: AppColors.floorBtnSelected,
-                  textStyle: const TextStyle(
-                    fontFamily: 'NotoSansKR',
-                    fontWeight: FontWeight.w700,
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, constraints) {
+      final compact = constraints.maxWidth < 900;
+      return Container(
+        padding: EdgeInsets.symmetric(
+          horizontal: compact ? 12 : 18,
+          vertical: 8,
+        ),
+        decoration: BoxDecoration(
+          color: AppColors.cardBg,
+          border: Border.all(color: AppColors.cardBorder),
+          borderRadius: BorderRadius.circular(16),
+        ),
+        child: Wrap(
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: compact ? 10 : 16,
+          runSpacing: 6,
+          children: [
+            Image.asset(
+              'assets/icons/jcoms.png',
+              width: compact ? 108 : 145,
+              height: 38,
+              fit: BoxFit.contain,
+              semanticLabel: 'JCOMS',
+            ),
+            Wrap(
+              spacing: compact ? 8 : 14,
+              runSpacing: 6,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                const _SourceStatus(),
+                _DashboardClock(compact: compact),
+                OutlinedButton.icon(
+                  onPressed: onAlerts,
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: AppColors.floorBtnSelected,
+                    textStyle: const TextStyle(
+                      fontFamily: 'NotoSansKR',
+                      fontWeight: FontWeight.w700,
+                    ),
                   ),
+                  icon: const Icon(Icons.notifications_outlined, size: 20),
+                  label: const Text('최근 알림'),
                 ),
-                icon: const Icon(Icons.notifications_outlined, size: 20),
-                label: const Text('최근 알림'),
-              ),
-              OutlinedButton.icon(
-                onPressed: onSettings,
-                icon: const Icon(Icons.settings_outlined, size: 20),
-                label: const Text('전체 설정'),
-              ),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
+                if (compact)
+                  IconButton.outlined(
+                    key: const ValueKey('dashboard-firmware-update'),
+                    tooltip: '펌웨어 업데이트',
+                    onPressed: onFirmwareUpdate,
+                    icon: const Icon(Icons.system_update_alt_rounded, size: 18),
+                  )
+                else
+                  OutlinedButton.icon(
+                    key: const ValueKey('dashboard-firmware-update'),
+                    onPressed: onFirmwareUpdate,
+                    icon: const Icon(Icons.system_update_alt_rounded, size: 18),
+                    label: const Text('펌웨어 업데이트'),
+                  ),
+                OutlinedButton.icon(
+                  onPressed: onSettings,
+                  icon: const Icon(Icons.settings_outlined, size: 20),
+                  label: const Text('전체 설정'),
+                ),
+              ],
+            ),
+          ],
+        ),
+      );
+    },
+  );
 }
 
 class _DashboardClock extends StatefulWidget {
-  const _DashboardClock();
+  const _DashboardClock({required this.compact});
+
+  final bool compact;
 
   @override
   State<_DashboardClock> createState() => _DashboardClockState();
@@ -110,7 +134,10 @@ class _DashboardClockState extends State<_DashboardClock> {
         ),
         const SizedBox(width: 7),
         Text(
-          '현재 시각  ${_dateTime.format(_now)}',
+          widget.compact
+              ? _dateTime.format(_now)
+              : '현재 시각  ${_dateTime.format(_now)}',
+          semanticsLabel: '현재 시각 ${_dateTime.format(_now)}',
           style: const TextStyle(
             fontSize: 13,
             fontWeight: FontWeight.w700,

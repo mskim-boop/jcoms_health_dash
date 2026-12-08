@@ -148,11 +148,15 @@ class _GlobalSettingsState extends State<_GlobalSettings>
   late final _hub = TextEditingController(
     text: widget.controller.settings.hubUrl ?? MonitorSettings.defaultHubUrl,
   );
+  late final _hospital = TextEditingController(
+    text: widget.controller.settings.hospitalName,
+  );
 
   @override
   void dispose() {
     _tabs.dispose();
     _hub.dispose();
+    _hospital.dispose();
     super.dispose();
   }
 
@@ -174,6 +178,12 @@ class _GlobalSettingsState extends State<_GlobalSettings>
         () => _error =
             '${heart == null ? '심박' : '호흡'}의 낮은 쪽부터 경계값을 순서대로 입력해 주세요.',
       );
+      return;
+    }
+    final hospital = _hospital.text.trim();
+    if (hospital.isEmpty) {
+      _tabs.animateTo(0);
+      setState(() => _error = '병원 이름을 입력해 주세요.');
       return;
     }
     final hub = _hub.text.trim();
@@ -206,6 +216,8 @@ class _GlobalSettingsState extends State<_GlobalSettings>
           breath: breath,
           floorOverrides: overrides,
           hubUrl: _live ? hub : null,
+          hospitalName: hospital,
+          layoutPresets: widget.controller.settings.layoutPresets,
         ),
       );
       if (mounted) Navigator.of(context).pop(true);
@@ -280,6 +292,8 @@ class _GlobalSettingsState extends State<_GlobalSettings>
                     ListView(
                       padding: const EdgeInsets.all(16),
                       children: [
+                        _hospitalCard(),
+                        const SizedBox(height: 10),
                         _rangeCard(0, '심박', 'BPM', Icons.favorite_outline),
                         const SizedBox(height: 10),
                         _rangeCard(1, '호흡', 'RPM', Icons.air),
@@ -333,6 +347,31 @@ class _GlobalSettingsState extends State<_GlobalSettings>
           ],
         ),
       ),
+    ),
+  );
+
+  Widget _hospitalCard() => _Panel(
+    child: Row(
+      children: [
+        const Icon(
+          Icons.local_hospital_outlined,
+          color: AppColors.floorBtnSelected,
+        ),
+        const SizedBox(width: 16),
+        Expanded(
+          child: TextField(
+            key: const Key('hospital-name'),
+            controller: _hospital,
+            maxLength: MonitorSettings.maxHospitalName,
+            decoration: const InputDecoration(
+              labelText: '병원 이름',
+              helperText: '대시보드 상단에 표시됩니다.',
+              hintText: MonitorSettings.defaultHospitalName,
+            ),
+            onChanged: (_) => _change(() {}),
+          ),
+        ),
+      ],
     ),
   );
 
