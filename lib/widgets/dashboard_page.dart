@@ -11,6 +11,7 @@ import 'alerts_page.dart';
 import 'dashboard_bed.dart';
 import 'dashboard_toolbar.dart';
 import 'alert_side_panel.dart';
+import 'firmware_rollout_dialog.dart';
 import 'global_settings_dialog.dart';
 import 'record_page.dart';
 import 'registration_dialog.dart';
@@ -261,6 +262,7 @@ class _DashboardPageState extends State<DashboardPage> {
                 DashboardToolbar(
                   onAlerts: () => _openAlerts(controller),
                   onSettings: () => showGlobalSettings(context, controller),
+                  onFirmwareUpdate: () => showFirmwareRolloutDialog(context, controller),
                 ),
                 SizedBox(height: compactHeader ? 7 : 14),
                 _DashboardHeader(
@@ -450,9 +452,9 @@ class _DashboardHeader extends StatelessWidget {
           : CrossAxisAlignment.start,
       spacing: inlineTitle ? 14 : 3,
       children: [
-        const Text(
-          '바른요양병원',
-          style: TextStyle(
+        Text(
+          context.select((DashboardController c) => c.settings.hospitalName),
+          style: const TextStyle(
             color: Colors.white,
             fontSize: 22,
             fontWeight: FontWeight.w800,

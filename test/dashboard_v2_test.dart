@@ -89,20 +89,17 @@ void main() {
     await _tap(tester, settings);
     expect(find.text('201-1 · 호실 설정'), findsOneWidget);
     expect(find.text('201-1 · 베드 통계'), findsNothing);
-    await tester.enterText(find.widgetWithText(TextFormField, '나이(만)'), '75');
-    await _tap(tester, find.text('저장'));
+    await tester.enterText(_bedSettingField('나이 (만)'), '75');
+    await _tap(tester, find.text('환자 정보 저장'));
     expect(find.text('예시 환자 가'), findsOneWidget);
     expect(find.byTooltip('여 / 75'), findsOneWidget);
     expect(controller.allBeds.first.measurementsSince, isNull);
 
     await _tap(tester, find.byTooltip('201-2 호실 설정'));
     expect(find.text('201-2 · 호실 설정'), findsOneWidget);
-    await tester.enterText(find.widgetWithText(TextFormField, '환자명'), '신규 환자');
-    await tester.enterText(
-      find.widgetWithText(TextFormField, '환자등록번호'),
-      'V2-123',
-    );
-    await _tap(tester, find.text('저장'));
+    await tester.enterText(_bedSettingField('환자 이름 *'), '신규 환자');
+    await tester.enterText(_bedSettingField('환자 등록번호'), 'V2-123');
+    await _tap(tester, find.text('환자 정보 저장'));
     expect(find.text('신규 환자'), findsOneWidget);
     final bed = controller.allBeds.firstWhere((bed) => bed.label == '201-2');
     expect(bed.patientId, 'V2-123');
@@ -328,6 +325,10 @@ void main() {
         await tester.pump();
       }
 
+      await enter('hospital-name', '');
+      await _tap(tester, find.text('설정 저장'));
+      expect(find.text('병원 이름을 입력해 주세요.'), findsOneWidget);
+      await enter('hospital-name', '  새솔요양병원 ');
       await enter('range-0-0', '80');
       await _tap(tester, find.text('설정 저장'));
       expect(find.textContaining('심박의 낮은 쪽부터'), findsOneWidget);
@@ -340,6 +341,13 @@ void main() {
       expect(find.byType(Dialog), findsNothing);
       expect(controller.roomsForFloor(2)['202'], [1, 2, 3]);
       expect(controller.roomsForFloor(3)['301'], [1, 2]);
+      expect(controller.settings.hospitalName, '새솔요양병원');
+      expect(find.text('새솔요양병원'), findsOneWidget); // header
+      expect(find.text('바른요양병원'), findsNothing);
+      expect(
+        MonitorSettings.fromJson(controller.settings.toJson()).hospitalName,
+        '새솔요양병원',
+      );
       final heart = controller.alertStatistics.events.firstWhere(
         (a) => a.bed.label == '201-3' && a.metric == AlertMetric.heart,
       );
@@ -497,6 +505,13 @@ void main() {
     },
   );
 }
+
+Finder _bedSettingField(String label) => find.descendant(
+  of: find.byWidgetPredicate(
+    (widget) => widget is Semantics && widget.properties.label == label,
+  ),
+  matching: find.byType(TextFormField),
+);
 
 Future<void> _tap(WidgetTester tester, Finder target) async {
   await tester.ensureVisible(target);

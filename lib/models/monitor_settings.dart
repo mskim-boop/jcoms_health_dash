@@ -42,13 +42,79 @@ class VitalRange {
 
 typedef RoomLayout = Map<String, List<int>>;
 
+/// A saved ceiling installation and bed placement, reusable for any bed.
+/// [zone] holds the bed zone in metres (keys: [zoneKeys]); [heightCm] is the
+/// ceiling height of the radar.
+class LayoutPreset {
+  LayoutPreset({
+    required String name,
+    required this.heightCm,
+    required Map<String, double> zone,
+  }) : name = name.trim(),
+       zone = Map.unmodifiable({for (final k in zoneKeys) k: zone[k]!}) {
+    if (this.name.isEmpty || this.name.length > maxName) {
+      throw const FormatException('프리셋 이름을 1~30자로 입력해 주세요.');
+    }
+    if (!heightCm.isFinite || heightCm <= 0 || heightCm > 1000) {
+      throw const FormatException('프리셋의 설치 높이가 올바르지 않습니다.');
+    }
+    final z = this.zone;
+    if (z.values.any((v) => !v.isFinite) ||
+        z['left']! >= z['right']! ||
+        z['front']! >= z['back']! ||
+        z['margin']! < 0 ||
+        z['bed_height']! < 0) {
+      throw const FormatException('프리셋의 침대 배치가 올바르지 않습니다.');
+    }
+  }
+
+  static const zoneKeys = [
+    'left',
+    'right',
+    'front',
+    'back',
+    'margin',
+    'bed_height',
+  ];
+  static const maxName = 30;
+
+  final String name;
+  final double heightCm;
+  final Map<String, double> zone;
+
+  /// Geometry for /api/learn: the zone plus the radar height in metres.
+  Map<String, double> get geometry => {...zone, 'height': heightCm / 100};
+
+  Map<String, Object?> toJson() => {
+    'name': name,
+    'heightCm': heightCm,
+    'zone': zone,
+  };
+
+  factory LayoutPreset.fromJson(Map<String, dynamic> data) {
+    final zone = data['zone'];
+    if (zone is! Map || !zoneKeys.every((k) => zone[k] is num)) {
+      throw const FormatException('프리셋 형식이 올바르지 않습니다.');
+    }
+    return LayoutPreset(
+      name: data['name'] as String,
+      heightCm: (data['heightCm'] as num).toDouble(),
+      zone: {for (final k in zoneKeys) k: (zone[k] as num).toDouble()},
+    );
+  }
+}
+
 class MonitorSettings {
   MonitorSettings({
     this.heart = VitalRange.heartDefault,
     this.breath = VitalRange.breathDefault,
     Map<int, RoomLayout> floorOverrides = const {},
     this.hubUrl,
-  }) : floorOverrides = Map.unmodifiable({
+    String hospitalName = defaultHospitalName,
+    List<LayoutPreset> layoutPresets = const [],
+  }) : hospitalName = hospitalName.trim(),
+       layoutPresets = List.unmodifiable(layoutPresets),
+       floorOverrides = Map.unmodifiable({
          for (final floor in floorOverrides.entries)
            floor.key: Map<String, List<int>>.unmodifiable({
              for (final room in floor.value.entries)
@@ -57,6 +123,15 @@ class MonitorSettings {
        }) {
     if (hubUrl != null && !isValidHubUrl(hubUrl!)) {
       throw const FormatException('허브 주소는 http://호스트:포트 형식이어야 합니다.');
+    }
+    if (this.hospitalName.isEmpty ||
+        this.hospitalName.length > maxHospitalName) {
+      throw const FormatException('병원 이름을 1~30자로 입력해 주세요.');
+    }
+    if (this.layoutPresets.length > maxPresets ||
+        this.layoutPresets.map((p) => p.name).toSet().length !=
+            this.layoutPresets.length) {
+      throw const FormatException('프리셋 이름이 겹치거나 너무 많습니다.');
     }
     if (!heart.isValid || !breath.isValid) {
       throw const FormatException('심박과 호흡의 범위 경계를 확인해 주세요.');
@@ -87,6 +162,17 @@ class MonitorSettings {
 
   static const defaultHubUrl = 'http://127.0.0.1:8770';
 
+  /// Name shown in the dashboard header.
+  final String hospitalName;
+
+  static const defaultHospitalName = '바른요양병원';
+  static const maxHospitalName = 30;
+
+  /// Saved ceiling installation + bed placement presets, by unique name.
+  final List<LayoutPreset> layoutPresets;
+
+  static const maxPresets = 50;
+
   static bool isValidHubUrl(String value) {
     final uri = Uri.tryParse(value);
     return uri != null &&
@@ -95,13 +181,17 @@ class MonitorSettings {
         uri.path.replaceAll('/', '').isEmpty;
   }
 
-  MonitorSettings copyWith({Map<int, RoomLayout>? floorOverrides}) =>
-      MonitorSettings(
-        heart: heart,
-        breath: breath,
-        floorOverrides: floorOverrides ?? this.floorOverrides,
-        hubUrl: hubUrl,
-      );
+  MonitorSettings copyWith({
+    Map<int, RoomLayout>? floorOverrides,
+    List<LayoutPreset>? layoutPresets,
+  }) => MonitorSettings(
+    heart: heart,
+    breath: breath,
+    floorOverrides: floorOverrides ?? this.floorOverrides,
+    hubUrl: hubUrl,
+    hospitalName: hospitalName,
+    layoutPresets: layoutPresets ?? this.layoutPresets,
+  );
 
   Map<String, Object?> toJson() => {
     'version': 1,
@@ -111,6 +201,9 @@ class MonitorSettings {
       for (final floor in floorOverrides.entries) '${floor.key}': floor.value,
     },
     if (hubUrl != null) 'hub': hubUrl,
+    'hospital': hospitalName,
+    if (layoutPresets.isNotEmpty)
+      'presets': [for (final p in layoutPresets) p.toJson()],
   };
 
   factory MonitorSettings.fromJson(Map<String, dynamic> json) {
@@ -128,6 +221,11 @@ class MonitorSettings {
           },
       },
       hubUrl: json['hub'] as String?,
+      hospitalName: json['hospital'] as String? ?? defaultHospitalName,
+      layoutPresets: [
+        for (final p in (json['presets'] as List<dynamic>? ?? const []))
+          LayoutPreset.fromJson(p as Map<String, dynamic>),
+      ],
     );
   }
 }

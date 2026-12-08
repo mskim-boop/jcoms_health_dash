@@ -9,14 +9,18 @@ import 'package:rhc_monitor/services/hub_client.dart';
 import 'package:rhc_monitor/services/patient_repository.dart';
 import 'package:rhc_monitor/state/dashboard_controller.dart';
 
-/// Minimal hub: modules, assignment rules of hub_store.assign, live rows.
+/// Minimal hub: modules, installation rules of hub_store.install, live rows.
 class FakeHub {
   late HttpServer server;
   final assigned = <String, String?>{
     'HRS-2026-0001': null,
     'HRS-2026-0002': null,
   };
+  final values = <String, Map<String, dynamic>>{};
   final posts = <Map<String, dynamic>>[];
+  Map<String, dynamic>? learnJob;
+  var learnPolls = 0;
+  Map<String, dynamic>? rollout;
 
   String get url => 'http://127.0.0.1:${server.port}';
 
@@ -30,28 +34,120 @@ class FakeHub {
     Object? body;
     var status = 200;
     if (request.method == 'POST') {
+      // Like the real hub (hub_api.py), read only Content-Length bytes: a
+      // chunked body arrives there as an empty one.
+      final text = await utf8.decoder.bind(request).join();
       final json =
-          jsonDecode(await utf8.decoder.bind(request).join())
+          (request.contentLength < 0 ? <String, dynamic>{} : jsonDecode(text))
               as Map<String, dynamic>;
-      if (request.headers.value('X-MedicalRadar-Action') != 'assign') {
+      final action = path.split('/').last;
+      if (request.headers.value('X-MedicalRadar-Action') != action ||
+          !(action == 'install' ||
+              action == 'uninstall' ||
+              action == 'learn' ||
+              action == 'all')) {
         status = 403;
         body = {'error': 'missing header'};
+      } else if (action == 'all') {
+        posts.add({'route': path, ...json});
+        if (json['path'] != 'C:/fw/hrs_com3_wifi.bin') {
+          status = 400;
+          body = {'error': 'not an ESP32 application image (.bin)'};
+        } else {
+          rollout = {
+            'state': 'running',
+            'file': 'hrs_com3_wifi.bin',
+            'current': 'HRS-2026-0001',
+            'modules': [
+              for (final e in assigned.entries)
+                {
+                  'serial': e.key,
+                  'label': e.value,
+                  'state': e.key.endsWith('1') ? 'updating' : 'pending',
+                  'sent': e.key.endsWith('1') ? 500 : 0,
+                  'total': 1000,
+                },
+            ],
+            'started': '2026-12-08 14:00:00',
+          };
+          body = rollout;
+        }
+      } else if (action == 'learn') {
+        posts.add({...json, 'path': path});
+        if (assigned[json['serial']] == null) {
+          status = 400;
+          body = {'error': 'install the module on a bed first'};
+        } else {
+          learnJob = {
+            'serial': json['serial'],
+            'state': 'preparing',
+            'message': '감지 구역에서 나가세요 · 8초',
+            'progress': 0.0,
+            'running': true,
+            'geometry': json['geometry'],
+            'result': null,
+            'started': '2026-12-08 11:30:00',
+          };
+          body = learnJob;
+        }
       } else {
-        posts.add(json);
-        final label = json['room'] == null
+        posts.add({...json, 'path': path});
+        final serial = json['serial'] as String;
+        final label = action == 'uninstall'
             ? null
             : '${json['room']}-${json['bedNo']}';
         if (label != null) {
           assigned.updateAll((serial, l) => l == label ? null : l);
         }
-        assigned[json['serial'] as String] = label;
+        assigned[serial] = label;
+        values[serial] = {
+          for (final e in json.entries)
+            if (!const {'serial', 'room', 'bedNo'}.contains(e.key))
+              e.key: e.value,
+          'installedAt': '2026-12-08 11:00:00',
+        };
         body = {'ok': true};
       }
     } else if (path == '/api/devices') {
       body = [
         for (final e in assigned.entries)
-          {'serial': e.key, 'online': true, 'label': e.value},
+          {
+            'serial': e.key,
+            'online': true,
+            'label': e.value,
+            'installation': e.value == null ? null : values[e.key],
+          },
       ];
+    } else if (path == '/api/ota/all') {
+      if (rollout == null) {
+        status = 404;
+        body = {'error': 'no hospital-wide update since the hub started'};
+      } else {
+        body = rollout;
+      }
+    } else if (path == '/api/learn') {
+      if (learnJob != null && ++learnPolls >= 2) {
+        learnJob = {
+          ...learnJob!,
+          'state': 'done',
+          'message': '학습 완료 · 새 프로필로 계산합니다',
+          'progress': 1.0,
+          'running': false,
+          'result': {'floorBaselineDb': 41.25, 'previousFloorBaselineDb': 42.5},
+        };
+      }
+      body = {
+        'job': learnJob,
+        'geometry': {
+          'height': 2.9,
+          'left': -0.4,
+          'right': 0.4,
+          'front': -1,
+          'back': 1,
+          'margin': 0.8,
+          'bed_height': 0.3,
+        },
+      };
     } else if (path == '/api/live') {
       body = [
         for (final e in assigned.entries)
@@ -116,9 +212,20 @@ void main() {
     await dir.delete(recursive: true);
   });
 
-  test('client lists modules and assigns with the action header', () async {
+  test('client lists modules and installs with the action header', () async {
     final client = HubClient(hub.url);
-    await client.assign('HRS-2026-0001', '302', 1);
+    await client.install(
+      'HRS-2026-0001',
+      '302',
+      1,
+      const ModuleInstallation(heightCm: 210, mount: 'wall', installer: '김'),
+    );
+    expect(hub.posts.last['path'], '/api/install');
+    expect(hub.posts.last['heightCm'], 210);
+    expect(
+      hub.posts.last.containsKey('tiltDeg'),
+      isFalse,
+    ); // empty values are not sent
     final modules = await client.modules();
     expect(
       modules.firstWhere((m) => m.serial == 'HRS-2026-0001').label,
@@ -126,7 +233,167 @@ void main() {
     );
     await client.unassign('HRS-2026-0001');
     expect(hub.assigned['HRS-2026-0001'], isNull);
+    expect(hub.posts.last['path'], '/api/uninstall');
     client.close();
+  });
+
+  test('installation values: kept, changed, and read back', () async {
+    final controller = DashboardController(
+      patientRepository: _Patients(),
+      assignmentStore: AssignmentStore(directory: dir),
+    );
+    await controller.init();
+    final bed1 = controller.allBeds.firstWhere((b) => b.label == '302-1');
+    const values = ModuleInstallation(
+      heightCm: 210,
+      tiltDeg: -30,
+      mount: 'ceiling',
+      position: '침대 머리맡',
+    );
+    await controller.assignModule(bed1, 'HRS-2026-0001', values);
+    final read = controller.moduleInstallation('302-1')!;
+    expect(read.sameValues(values), isTrue);
+    expect(read.installedAt, '2026-12-08 11:00:00');
+    final sent = hub.posts.length;
+    await controller.assignModule(bed1, 'HRS-2026-0001', values);
+    await controller.assignModule(bed1, 'HRS-2026-0001'); // no values: keep
+    expect(hub.posts.length, sent);
+    await controller.assignModule(
+      bed1,
+      'HRS-2026-0001',
+      const ModuleInstallation(heightCm: 220, mount: 'ceiling'),
+    );
+    expect(hub.posts.length, sent + 1); // changed values: new installation
+    expect(controller.moduleInstallation('302-1')!.heightCm, 220);
+    expect(controller.moduleInstallation('302-1')!.position, isNull);
+    controller.dispose();
+  });
+
+  test(
+    'empty-room learning: start, follow progress, read the result',
+    () async {
+      final controller = DashboardController(
+        patientRepository: _Patients(),
+        assignmentStore: AssignmentStore(directory: dir),
+      );
+      await controller.init();
+      await expectLater(
+        controller.startLearn('HRS-2026-0002', {'height': 2.9}),
+        throwsA(
+          isA<StateError>().having(
+            (e) => e.message,
+            'message',
+            '먼저 모듈을 이 침대에 설치하고 저장해 주세요.',
+          ),
+        ), // not installed: the hub's English refusal, shown in Korean
+      );
+      final bed1 = controller.allBeds.firstWhere((b) => b.label == '302-1');
+      await controller.assignModule(bed1, 'HRS-2026-0001');
+      final before = await controller.learnStatus('HRS-2026-0001');
+      expect(before.job, isNull);
+      expect(before.geometry!['height'], 2.9);
+      expect(before.geometry!['front'], -1.0);
+      final started = await controller.startLearn('HRS-2026-0001', {
+        'height': 2.8,
+        'margin': 0.8,
+      });
+      expect((started.state, started.running), ('preparing', true));
+      expect(hub.posts.last['geometry'], {'height': 2.8, 'margin': 0.8});
+      expect(
+        (await controller.learnStatus('HRS-2026-0001')).job!.running,
+        isTrue,
+      );
+      final done = (await controller.learnStatus('HRS-2026-0001')).job!;
+      expect((done.done, done.running, done.progress), (true, false, 1.0));
+      expect(
+        (done.previousFloorBaselineDb, done.floorBaselineDb),
+        (42.5, 41.25),
+      );
+      controller.dispose();
+    },
+  );
+
+  test('hospital-wide firmware update: start and follow it', () async {
+    final controller = DashboardController(
+      patientRepository: _Patients(),
+      assignmentStore: AssignmentStore(directory: dir),
+    );
+    await controller.init();
+    expect(await controller.firmwareRolloutStatus(), isNull);
+    await expectLater(
+      controller.startFirmwareRollout('C:/fw/readme.txt'),
+      throwsA(
+        isA<StateError>().having(
+          (e) => e.message,
+          'message',
+          '펌웨어 파일이 아닙니다. hrs_com3_wifi 빌드의 .bin 파일을 선택해 주세요.',
+        ),
+      ),
+    );
+    final started = await controller.startFirmwareRollout(
+      'C:/fw/hrs_com3_wifi.bin',
+    );
+    expect((started.running, started.file), (true, 'hrs_com3_wifi.bin'));
+    expect(hub.posts.last, {
+      'route': '/api/ota/all',
+      'path': 'C:/fw/hrs_com3_wifi.bin',
+    }); // the body arrived (sized, not chunked)
+    final status = (await controller.firmwareRolloutStatus())!;
+    expect(status.current, 'HRS-2026-0001');
+    expect(status.modules.map((m) => (m.serial, m.state)), [
+      ('HRS-2026-0001', 'updating'),
+      ('HRS-2026-0002', 'pending'),
+    ]);
+    expect(status.modules.first.progress, 0.5);
+    expect(status.count('pending'), 1);
+    controller.dispose();
+  });
+
+  test('layout presets: save, replace, delete, persist, validate', () async {
+    final store = AssignmentStore(directory: dir);
+    final controller = DashboardController(
+      patientRepository: _Patients(),
+      assignmentStore: store,
+    );
+    await controller.init();
+    LayoutPreset preset(String name, double height, [double left = -0.4]) =>
+        LayoutPreset(
+          name: name,
+          heightCm: height,
+          zone: {
+            'left': left,
+            'right': 0.4,
+            'front': -1,
+            'back': 1,
+            'margin': 0.8,
+            'bed_height': 0.3,
+          },
+        );
+    await controller.saveLayoutPreset(preset(' 2인실 창가 ', 290));
+    await controller.saveLayoutPreset(preset('1인실', 270, -0.5));
+    await controller.saveLayoutPreset(preset('2인실 창가', 280)); // replaces
+    expect(controller.layoutPresets.map((p) => p.name), ['1인실', '2인실 창가']);
+    expect(controller.layoutPresets.last.heightCm, 280);
+    expect(controller.layoutPresets.first.geometry, {
+      'left': -0.5,
+      'right': 0.4,
+      'front': -1.0,
+      'back': 1.0,
+      'margin': 0.8,
+      'bed_height': 0.3,
+      'height': 2.7,
+    });
+    final reloaded = (await store.loadSettings())!;
+    expect(reloaded.layoutPresets.map((p) => p.name), ['1인실', '2인실 창가']);
+    expect(reloaded.hubUrl, hub.url); // other settings untouched
+    await controller.deleteLayoutPreset('1인실');
+    expect(controller.layoutPresets.map((p) => p.name), ['2인실 창가']);
+    expect(() => preset('', 290), throwsFormatException);
+    expect(
+      () => preset('bad', 290, 0.5),
+      throwsFormatException,
+    ); // left >= right
+    controller.dispose();
   });
 
   test('controller attaches, moves and detaches modules', () async {

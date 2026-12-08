@@ -55,6 +55,14 @@ class DashboardController extends ChangeNotifier {
     return null;
   }
 
+  /// Installation values of the module on a bed, if any.
+  ModuleInstallation? moduleInstallation(String bedLabel) {
+    for (final module in _modules) {
+      if (module.label == bedLabel) return module.installation;
+    }
+    return null;
+  }
+
   HubClient? get _hubClient {
     final url = _settings.hubUrl;
     if (url == null) return null;
@@ -78,19 +86,69 @@ class DashboardController extends ChangeNotifier {
     }
   }
 
-  /// Attach [serial] to [bed] (empty: detach the bed's current module).
-  Future<void> assignModule(Bed bed, String serial) => _queueSave(() async {
+  HubClient get _liveHub {
+    final hub = _hubClient;
+    if (hub == null) throw StateError('실시간 허브가 설정되지 않았습니다.');
+    return hub;
+  }
+
+  /// Last hospital-wide firmware update (null when none since the hub
+  /// started).
+  Future<FirmwareRollout?> firmwareRolloutStatus() => _liveHub.rolloutStatus();
+
+  /// Update every module the hub knows with the firmware at [path], one after
+  /// another; the hub stops at the first failure or roll-back.
+  Future<FirmwareRollout> startFirmwareRollout(String path) =>
+      _liveHub.startRollout(path);
+
+  /// Last empty-room learning run of a module and its current geometry.
+  Future<({LearnStatus? job, Map<String, double>? geometry})> learnStatus(
+    String serial,
+  ) => _liveHub.learnStatus(serial);
+
+  /// Start empty-room learning; the hub keeps the new profile as a new
+  /// installation record of the same bed when it succeeds.
+  Future<LearnStatus> startLearn(String serial, Map<String, double> geometry) =>
+      _liveHub.startLearn(serial, geometry);
+
+  /// Reload the module list (after learning changed an installation).
+  Future<void> refreshModules() async {
+    await _refreshModules();
+    if (!_disposed) notifyListeners();
+  }
+
+  /// Install [serial] on [bed] with [installation] values (empty serial:
+  /// uninstall the bed's module). Nothing is sent when the module and the
+  /// values are unchanged; changed values start a new installation record.
+  Future<void> assignModule(
+    Bed bed,
+    String serial, [
+    ModuleInstallation? installation,
+  ]) => _queueSave(() async {
     final hub = _hubClient;
     if (hub == null) throw StateError('실시간 허브가 설정되지 않았습니다.');
     final current = moduleSerial(bed.label);
-    if (serial == (current ?? '')) return;
+    final now = moduleInstallation(bed.label);
+    if (serial == (current ?? '') &&
+        (serial.isEmpty ||
+            installation == null ||
+            installation.sameValues(now))) {
+      return;
+    }
     if (serial.isEmpty) {
       await hub.unassign(current!);
     } else {
       if (!HubClient.serialPattern.hasMatch(serial)) {
         throw StateError('모듈 시리얼은 HRS-2026-0001 형식입니다.');
       }
-      await hub.assign(serial, bed.room, bed.bedNo);
+      await hub.install(
+        serial,
+        bed.room,
+        bed.bedNo,
+        installation ??
+            (serial == current ? now : null) ??
+            const ModuleInstallation(),
+      );
     }
     await _refreshModules();
     await _vitals.refresh();
@@ -429,6 +487,42 @@ class DashboardController extends ChangeNotifier {
     _installLayout(layout);
     _startPlayback();
     await _scanAlerts();
+    if (!_disposed) notifyListeners();
+  });
+
+  /// Saved ceiling installation + bed placement presets.
+  List<LayoutPreset> get layoutPresets => _settings.layoutPresets;
+
+  /// Save [preset], replacing one with the same name.
+  Future<void> saveLayoutPreset(LayoutPreset preset) => _savePresets(
+    (list) => [
+      for (final p in list)
+        if (p.name != preset.name) p,
+      preset,
+    ],
+  );
+
+  Future<void> deleteLayoutPreset(String name) => _savePresets(
+    (list) => [
+      for (final p in list)
+        if (p.name != name) p,
+    ],
+  );
+
+  Future<void> _savePresets(
+    List<LayoutPreset> Function(List<LayoutPreset>) change,
+  ) => _queueSave(() async {
+    if (assignmentLoadError case final String error) throw StateError(error);
+    final List<LayoutPreset> presets;
+    final MonitorSettings next;
+    try {
+      presets = change(_settings.layoutPresets);
+      next = _settings.copyWith(layoutPresets: presets);
+    } on FormatException catch (e) {
+      throw StateError(e.message);
+    }
+    await _assignmentStore.saveSettings(next);
+    _settings = next;
     if (!_disposed) notifyListeners();
   });
 

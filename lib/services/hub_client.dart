@@ -1,6 +1,68 @@
 import 'dart:convert';
 import 'dart:io';
 
+/// Installation values of a module on a bed (hub `installations` table).
+class ModuleInstallation {
+  const ModuleInstallation({
+    this.heightCm,
+    this.tiltDeg,
+    this.distanceCm,
+    this.mount,
+    this.position,
+    this.installer,
+    this.note,
+    this.installedAt,
+  });
+
+  /// Mount codes of the hub and their Korean names.
+  static const mounts = {
+    'wall': '벽',
+    'ceiling': '천장',
+    'stand': '스탠드',
+    'other': '기타',
+  };
+
+  final double? heightCm;
+  final double? tiltDeg;
+  final double? distanceCm;
+  final String? mount;
+  final String? position;
+  final String? installer;
+  final String? note;
+
+  /// Set by the hub (`YYYY-MM-DD HH:MM:SS`).
+  final String? installedAt;
+
+  static double? _number(Object? v) => v is num ? v.toDouble() : null;
+
+  factory ModuleInstallation.fromJson(Map<String, dynamic> json) =>
+      ModuleInstallation(
+        heightCm: _number(json['heightCm']),
+        tiltDeg: _number(json['tiltDeg']),
+        distanceCm: _number(json['distanceCm']),
+        mount: json['mount'] as String?,
+        position: json['position'] as String?,
+        installer: json['installer'] as String?,
+        note: json['note'] as String?,
+        installedAt: json['installedAt'] as String?,
+      );
+
+  Map<String, Object> toJson() => {
+    'heightCm': ?heightCm,
+    'tiltDeg': ?tiltDeg,
+    'distanceCm': ?distanceCm,
+    'mount': ?mount,
+    'position': ?position,
+    'installer': ?installer,
+    'note': ?note,
+  };
+
+  /// Same values (the installation time is not compared).
+  bool sameValues(ModuleInstallation? other) =>
+      jsonEncode(toJson()) ==
+      jsonEncode((other ?? const ModuleInstallation()).toJson());
+}
+
 /// One HRS module as the MedicalRadar hub reports it (`GET /api/devices`).
 class HubModule {
   const HubModule({
@@ -8,24 +70,172 @@ class HubModule {
     required this.online,
     this.label,
     this.lastSeen,
+    this.installation,
   });
 
   final String serial;
   final bool online;
 
-  /// Assigned bed as `<room>-<bedNo>`, or null.
+  /// Bed it is installed on now as `<room>-<bedNo>`, or null.
   final String? label;
   final String? lastSeen;
+
+  /// Current installation values, or null when not installed.
+  final ModuleInstallation? installation;
 
   factory HubModule.fromJson(Map<String, dynamic> json) => HubModule(
     serial: json['serial'] as String,
     online: json['online'] == true,
     label: json['label'] as String?,
     lastSeen: json['lastSeen'] as String?,
+    installation: json['installation'] is Map<String, dynamic>
+        ? ModuleInstallation.fromJson(
+            json['installation'] as Map<String, dynamic>,
+          )
+        : null,
   );
 }
 
 /// Calls the hub API for module management (assignment, history, events).
+/// One empty-room (background) learning run on the hub (/api/learn).
+class LearnStatus {
+  const LearnStatus({
+    required this.state,
+    required this.message,
+    this.error,
+    this.progress = 0,
+    this.running = false,
+    this.floorBaselineDb,
+    this.previousFloorBaselineDb,
+    this.started,
+  });
+
+  /// preparing, capturing, learning, applying, done, failed
+  final String state;
+  final String message;
+  final String? error;
+  final double progress;
+  final bool running;
+  final double? floorBaselineDb;
+  final double? previousFloorBaselineDb;
+  final String? started;
+
+  bool get done => state == 'done';
+  bool get failed => state == 'failed';
+
+  factory LearnStatus.fromJson(Map<String, dynamic> data) {
+    final result = data['result'] as Map<String, dynamic>?;
+    return LearnStatus(
+      state: data['state'] as String,
+      message: data['message'] as String? ?? '',
+      error: data['error'] as String?,
+      progress: (data['progress'] as num?)?.toDouble() ?? 0,
+      running: data['running'] as bool? ?? false,
+      floorBaselineDb: (result?['floorBaselineDb'] as num?)?.toDouble(),
+      previousFloorBaselineDb: (result?['previousFloorBaselineDb'] as num?)
+          ?.toDouble(),
+      started: data['started'] as String?,
+    );
+  }
+}
+
+/// One module in a hospital-wide firmware update (`GET /api/ota/all`).
+class RolloutModule {
+  const RolloutModule({
+    required this.serial,
+    required this.state,
+    this.label,
+    this.reason,
+    this.sent = 0,
+    this.total = 0,
+    this.fromBuild,
+    this.build,
+  });
+
+  final String serial;
+
+  /// Bed label (`302-1`), null when the module is not installed.
+  final String? label;
+
+  /// pending, updating, confirmed, rolled_back, failed, skipped, not_started
+  final String state;
+
+  /// For skipped: offline, no_wireless_update, busy (or the hub's text);
+  /// for failed / rolled_back: the hub's error.
+  final String? reason;
+  final int sent;
+  final int total;
+  final String? fromBuild;
+  final String? build;
+
+  double get progress => total == 0 ? 0 : (sent / total).clamp(0, 1);
+
+  factory RolloutModule.fromJson(Map<String, dynamic> data) => RolloutModule(
+    serial: data['serial'] as String,
+    label: data['label'] as String?,
+    state: data['state'] as String,
+    reason: data['reason'] as String?,
+    sent: (data['sent'] as num?)?.toInt() ?? 0,
+    total: (data['total'] as num?)?.toInt() ?? 0,
+    fromBuild: data['fromBuild'] as String?,
+    build: data['build'] as String?,
+  );
+}
+
+/// Hospital-wide firmware update: every module, one after another; the hub
+/// stops at the first failure or roll-back (the rest stay `not_started`).
+class FirmwareRollout {
+  const FirmwareRollout({
+    required this.state,
+    required this.file,
+    required this.modules,
+    this.current,
+    this.error,
+    this.started,
+    this.finished,
+  });
+
+  /// running, done, stopped, failed
+  final String state;
+  final String file;
+  final List<RolloutModule> modules;
+
+  /// Serial being updated now.
+  final String? current;
+  final String? error;
+  final String? started;
+  final String? finished;
+
+  bool get running => state == 'running';
+  int count(String moduleState) =>
+      modules.where((m) => m.state == moduleState).length;
+
+  factory FirmwareRollout.fromJson(Map<String, dynamic> data) =>
+      FirmwareRollout(
+        state: data['state'] as String,
+        file: data['file'] as String? ?? '',
+        current: data['current'] as String?,
+        error: data['error'] as String?,
+        started: data['started'] as String?,
+        finished: data['finished'] as String?,
+        modules: [
+          for (final m in data['modules'] as List<dynamic>? ?? const [])
+            RolloutModule.fromJson(m as Map<String, dynamic>),
+        ],
+      );
+}
+
+/// Bed-zone geometry of an empty-room profile, in metres (ceiling mount).
+const learnGeometryKeys = [
+  'height',
+  'left',
+  'right',
+  'front',
+  'back',
+  'margin',
+  'bed_height',
+];
+
 class HubClient {
   HubClient(this.baseUrl, {HttpClient? client})
     : _client =
@@ -37,22 +247,64 @@ class HubClient {
 
   static final serialPattern = RegExp(r'^HRS-\d{4}-\d{4}$');
 
+  /// Korean text for the hub's known refusals (hub_api.py); null otherwise.
+  static String? explainHubError(String message) {
+    const known = {
+      'module is not connected':
+          '모듈이 허브에 연결되어 있지 않습니다. 모듈 전원과 Wi‑Fi를 확인한 뒤 다시 시도해 주세요.',
+      'module has not connected since the hub started':
+          '허브가 시작된 뒤 이 모듈이 아직 연결되지 않았습니다. 모듈 전원과 Wi‑Fi를 확인해 주세요.',
+      'install the module on a bed first': '먼저 모듈을 이 침대에 설치하고 저장해 주세요.',
+      'an update or a learning run of this module is already running':
+          '이 모듈은 이미 빈방 학습 또는 펌웨어 업데이트 중입니다.',
+      'empty-room learning of this module is running': '이 모듈은 빈방 학습 중입니다.',
+      'an update of this module is already running': '이 모듈은 펌웨어 업데이트 중입니다.',
+    };
+    for (final entry in known.entries) {
+      if (message.startsWith(entry.key)) return entry.value;
+    }
+    const firmware = {
+      'a hospital-wide update is already running': '전체 펌웨어 업데이트가 이미 진행 중입니다.',
+      'no modules are registered in the hub yet': '허브에 등록된 모듈이 없습니다.',
+      'cannot read': '펌웨어 파일을 읽을 수 없습니다. 파일 경로를 확인해 주세요.',
+      'not an ESP32 application image':
+          '펌웨어 파일이 아닙니다. hrs_com3_wifi 빌드의 .bin 파일을 선택해 주세요.',
+      'image has no wireless-update support':
+          '이 펌웨어는 무선 업데이트를 지원하지 않아 설치 후 되돌릴 수 없습니다. 다른 파일을 선택해 주세요.',
+      'image is ': '펌웨어 파일이 너무 큽니다.',
+    };
+    for (final entry in firmware.entries) {
+      if (message.startsWith(entry.key)) return entry.value;
+    }
+    if (message.startsWith('geometry')) {
+      return '침대 배치 값이 올바르지 않습니다. 기본값으로 되돌린 뒤 다시 배치해 주세요.';
+    }
+    return null;
+  }
+
   Future<Object?> _call(String method, String path, [Object? body]) async {
     final request = await _client
         .openUrl(method, Uri.parse('$baseUrl$path'))
         .timeout(const Duration(seconds: 3));
     if (body != null) {
+      // The hub reads exactly Content-Length bytes: send a sized body, not
+      // HttpClient's default chunked encoding (which arrives as an empty body).
+      final bytes = utf8.encode(jsonEncode(body));
       request.headers
         ..contentType = ContentType.json
+        ..contentLength = bytes.length
         ..set('X-MedicalRadar-Action', path.split('/').last);
-      request.write(jsonEncode(body));
+      request.add(bytes);
     }
     final response = await request.close().timeout(const Duration(seconds: 5));
     final text = await response.transform(utf8.decoder).join();
     final decoded = text.isEmpty ? null : jsonDecode(text);
     if (response.statusCode != 200) {
-      final message = decoded is Map ? decoded['error'] : text;
-      throw StateError('허브 요청 실패 (${response.statusCode}): $message');
+      final message = '${decoded is Map ? decoded['error'] : text}';
+      throw StateError(
+        explainHubError(message) ??
+            '허브 요청 실패 (${response.statusCode}): $message',
+      );
     }
     return decoded;
   }
@@ -64,18 +316,71 @@ class HubClient {
     ];
   }
 
-  /// Put [serial] on room-bed; a module already there is unassigned by the hub.
-  Future<void> assign(String serial, String room, int bedNo) => _call(
-    'POST',
-    '/api/assign',
-    {'serial': serial, 'room': room, 'bedNo': bedNo},
+  /// Install [serial] on room-bed from now on with [values]; the hub ends the
+  /// module's previous installation and the bed's current one.
+  Future<void> install(
+    String serial,
+    String room,
+    int bedNo, [
+    ModuleInstallation values = const ModuleInstallation(),
+  ]) => _call('POST', '/api/install', {
+    'serial': serial,
+    'room': room,
+    'bedNo': bedNo,
+    ...values.toJson(),
+  });
+
+  Future<void> unassign(String serial) =>
+      _call('POST', '/api/uninstall', {'serial': serial});
+
+  /// Last learning run of [serial] (null when none since the hub started)
+  /// and the geometry of the profile it uses now.
+  Future<({LearnStatus? job, Map<String, double>? geometry})> learnStatus(
+    String serial,
+  ) async {
+    final data =
+        await _call(
+              'GET',
+              '/api/learn?serial=${Uri.encodeQueryComponent(serial)}',
+            )
+            as Map<String, dynamic>;
+    final job = data['job'] as Map<String, dynamic>?;
+    final geometry = data['geometry'] as Map<String, dynamic>?;
+    return (
+      job: job == null ? null : LearnStatus.fromJson(job),
+      geometry: geometry?.map((k, v) => MapEntry(k, (v as num).toDouble())),
+    );
+  }
+
+  /// Start empty-room learning of an installed, connected module.
+  Future<LearnStatus> startLearn(
+    String serial,
+    Map<String, double> geometry,
+  ) async => LearnStatus.fromJson(
+    await _call('POST', '/api/learn', {'serial': serial, 'geometry': geometry})
+        as Map<String, dynamic>,
   );
 
-  Future<void> unassign(String serial) => _call('POST', '/api/assign', {
-    'serial': serial,
-    'room': null,
-    'bedNo': null,
-  });
+  /// Last hospital-wide firmware update (null when none since the hub
+  /// started).
+  Future<FirmwareRollout?> rolloutStatus() async {
+    try {
+      return FirmwareRollout.fromJson(
+        await _call('GET', '/api/ota/all') as Map<String, dynamic>,
+      );
+    } on StateError catch (error) {
+      if (error.message.contains('(404)')) return null;
+      rethrow;
+    }
+  }
+
+  /// Update every module of the hospital with the firmware file at [path]
+  /// (a path on the hub's PC), one module after another.
+  Future<FirmwareRollout> startRollout(String path) async =>
+      FirmwareRollout.fromJson(
+        await _call('POST', '/api/ota/all', {'path': path})
+            as Map<String, dynamic>,
+      );
 
   void close() => _client.close(force: true);
 }
