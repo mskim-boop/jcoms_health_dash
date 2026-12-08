@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import '../models/monitor_settings.dart';
 import '../state/dashboard_controller.dart';
 import '../theme/app_theme.dart';
+import 'module_hub_address_dialog.dart';
 import 'module_wifi_dialog.dart';
 
 Future<void> showGlobalSettings(
@@ -190,7 +191,9 @@ class _GlobalSettingsState extends State<_GlobalSettings>
     final hub = _hub.text.trim();
     if (_live && !MonitorSettings.isValidHubUrl(hub)) {
       _tabs.animateTo(0);
-      setState(() => _error = '허브 주소를 http://127.0.0.1:8770 형식으로 입력해 주세요.');
+      setState(
+        () => _error = '대시보드 허브 URL을 http://127.0.0.1:8770 형식으로 입력해 주세요.',
+      );
       return;
     }
     final overrides = {...widget.controller.settings.floorOverrides};
@@ -271,17 +274,39 @@ class _GlobalSettingsState extends State<_GlobalSettings>
                             fontWeight: FontWeight.w800,
                           ),
                         ),
-                        const Spacer(),
                         if (widget.controller.isLive)
-                          TextButton.icon(
-                            onPressed: _saving
-                                ? null
-                                : () => showModuleWifiBatch(
-                                    context,
-                                    widget.controller,
+                          Expanded(
+                            child: Wrap(
+                              alignment: WrapAlignment.end,
+                              children: [
+                                TextButton.icon(
+                                  onPressed: _saving
+                                      ? null
+                                      : () => showModuleWifiBatch(
+                                          context,
+                                          widget.controller,
+                                        ),
+                                  icon: const Icon(Icons.wifi, size: 18),
+                                  label: const Text('모듈 Wi-Fi'),
+                                ),
+                                TextButton.icon(
+                                  key: const ValueKey(
+                                    'module-hub-address-entry',
                                   ),
-                            icon: const Icon(Icons.wifi, size: 18),
-                            label: const Text('모듈 Wi-Fi'),
+                                  onPressed: _saving
+                                      ? null
+                                      : () => showModuleHubAddress(
+                                          context,
+                                          widget.controller,
+                                        ),
+                                  icon: const Icon(
+                                    Icons.dns_outlined,
+                                    size: 18,
+                                  ),
+                                  label: const Text('모듈 허브 주소'),
+                                ),
+                              ],
+                            ),
                           ),
                       ],
                     ),
@@ -417,7 +442,7 @@ class _GlobalSettingsState extends State<_GlobalSettings>
             key: const Key('hub-url'),
             controller: _hub,
             decoration: const InputDecoration(
-              labelText: '허브 주소',
+              labelText: '대시보드 허브 URL',
               hintText: MonitorSettings.defaultHubUrl,
             ),
             onChanged: (_) => _change(() {}),

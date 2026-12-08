@@ -23,6 +23,7 @@ class FakeHub {
   Map<String, dynamic>? rollout;
   final uploads = <List<int>>[];
   final wifi = <String, Map<String, dynamic>>{};
+  final hubAddresses = <String, Map<String, dynamic>>{};
 
   String get url => 'http://127.0.0.1:${server.port}';
 
@@ -71,9 +72,41 @@ class FakeHub {
               action == 'learn' ||
               action == 'all' ||
               action == 'wifi' ||
-              action == 'scan')) {
+              action == 'scan' ||
+              action == 'hub-address')) {
         status = 403;
         body = {'error': 'missing header'};
+      } else if (action == 'hub-address') {
+        posts.add({'route': path, ...json});
+        final address = json['address'] as String?;
+        if (address == '10.9.9.9' && json['force'] != true) {
+          status = 400;
+          body = {
+            'error':
+                'nothing answers at 10.9.9.9:55011: start the hub there first',
+          };
+        } else {
+          body = [
+            for (final serial in json['serials'] as List<dynamic>)
+              hubAddresses[serial as String] = {
+                'serial': serial,
+                'wanted': address == null
+                    ? null
+                    : {
+                        'address': '$address:${json['port']}',
+                        'state': 'pending',
+                        'detail': null,
+                      },
+                'module': {
+                  'online': true,
+                  'hub': '192.168.0.10:55011',
+                  'hubState': 'confirmed',
+                  'hubFailed': null,
+                  'at': '2026-12-08 17:00:00',
+                },
+              },
+          ];
+        }
       } else if (action == 'scan') {
         posts.add({'route': path, ...json});
         body = json['serial'] == 'HRS-2026-0001'
@@ -207,6 +240,12 @@ class FakeHub {
             'installation': e.value == null ? null : values[e.key],
           },
       ];
+    } else if (path == '/api/hub-address') {
+      final serial = request.uri.queryParameters['serial'];
+      body = serial == null
+          ? hubAddresses.values.toList()
+          : hubAddresses[serial] ??
+                {'serial': serial, 'wanted': null, 'module': null};
     } else if (path == '/api/wifi') {
       final serial = request.uri.queryParameters['serial'];
       body = serial == null
@@ -455,6 +494,59 @@ void main() {
     ]);
     expect(status.modules.first.progress, 0.5);
     expect(status.count('pending'), 1);
+    controller.dispose();
+  });
+
+  test('hub address: move modules, refusal, forget', () async {
+    final controller = DashboardController(
+      patientRepository: _Patients(),
+      assignmentStore: AssignmentStore(directory: dir),
+    );
+    await controller.init();
+    final none = await controller.moduleHubAddress('HRS-2026-0001');
+    expect((none.wantedAddress, none.hasReport), (null, false));
+    await expectLater(
+      controller.setModuleHubAddress(['HRS-2026-0001'], '10.9.9.9'),
+      throwsA(
+        isA<StateError>().having(
+          (e) => e.message,
+          'message',
+          startsWith('그 주소에서 허브가 응답하지 않습니다.'),
+        ),
+      ),
+    );
+    final moved = await controller.setModuleHubAddress(
+      ['HRS-2026-0001', 'HRS-2026-0002'],
+      '192.168.0.20',
+      port: 55011,
+    );
+    expect(hub.posts.last, {
+      'route': '/api/hub-address',
+      'serials': ['HRS-2026-0001', 'HRS-2026-0002'],
+      'address': '192.168.0.20',
+      'port': 55011,
+    });
+    expect(moved.map((m) => (m.serial, m.wantedAddress, m.wantedState)), [
+      ('HRS-2026-0001', '192.168.0.20:55011', 'pending'),
+      ('HRS-2026-0002', '192.168.0.20:55011', 'pending'),
+    ]);
+    final one = await controller.moduleHubAddress('HRS-2026-0001');
+    expect(
+      (one.hub, one.hubState, one.online),
+      ('192.168.0.10:55011', 'confirmed', true),
+    );
+    await controller.setModuleHubAddress(
+      ['HRS-2026-0001'],
+      '10.9.9.9',
+      force: true,
+    );
+    expect(hub.posts.last['force'], true);
+    final forgot = await controller.setModuleHubAddress([
+      'HRS-2026-0002',
+    ], null);
+    expect(forgot.single.wantedAddress, isNull);
+    expect(hub.posts.last.containsKey('port'), false);
+    expect((await controller.allModuleHubAddresses()).length, 2);
     controller.dispose();
   });
 

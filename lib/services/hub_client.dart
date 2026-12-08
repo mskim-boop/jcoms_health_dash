@@ -240,6 +240,76 @@ class WifiNetwork {
   );
 }
 
+/// Hub address of one module (`GET /api/hub-address`): the change stored in
+/// the hub database and what the module reports.
+class ModuleHubAddress {
+  const ModuleHubAddress({
+    required this.serial,
+    this.wantedAddress,
+    this.wantedState,
+    this.wantedDetail,
+    this.updatedAt,
+    this.appliedAt,
+    this.online = false,
+    this.hub,
+    this.hubState,
+    this.hubFailed,
+    this.reportedAt,
+  });
+
+  final String serial;
+
+  /// "a.b.c.d:port" the module was sent to; null: no change stored.
+  final String? wantedAddress;
+
+  /// pending (not sent yet: module off or busy), applying (sent; the module
+  /// restarts and tries the new hub for 120 s), applied (it came back here
+  /// on that address), moved (it left and did not come back: the new hub
+  /// has it), failed.
+  final String? wantedState;
+
+  /// For failed: reverted (nothing at the new address took it, so it came
+  /// back to the old one), no answer, firmware has no hub address support,
+  /// or a module answer (HUB_ADDR_...). For moved: a note to check the new
+  /// hub.
+  final String? wantedDetail;
+  final String? updatedAt;
+  final String? appliedAt;
+
+  // What the module reported last (null before its first report).
+  final bool online;
+
+  /// "a.b.c.d:port" the module uses now.
+  final String? hub;
+
+  /// none, trial, confirmed, reverted: outcome of its last address change.
+  final String? hubState;
+
+  /// Address it could not reach and came back from.
+  final String? hubFailed;
+  final String? reportedAt;
+
+  bool get hasReport => reportedAt != null;
+
+  factory ModuleHubAddress.fromJson(Map<String, dynamic> data) {
+    final wanted = data['wanted'] as Map<String, dynamic>?;
+    final module = data['module'] as Map<String, dynamic>?;
+    return ModuleHubAddress(
+      serial: data['serial'] as String,
+      wantedAddress: wanted?['address'] as String?,
+      wantedState: wanted?['state'] as String?,
+      wantedDetail: wanted?['detail'] as String?,
+      updatedAt: wanted?['updatedAt'] as String?,
+      appliedAt: wanted?['appliedAt'] as String?,
+      online: module?['online'] as bool? ?? false,
+      hub: module?['hub'] as String?,
+      hubState: module?['hubState'] as String?,
+      hubFailed: module?['hubFailed'] as String?,
+      reportedAt: module?['at'] as String?,
+    );
+  }
+}
+
 /// A network the module sees (`POST /api/wifi/scan`), strongest first.
 class ScannedWifi {
   const ScannedWifi({
@@ -418,6 +488,15 @@ class HubClient {
           '모듈이 Wi‑Fi 검색에 응답하지 않았습니다. 잠시 뒤 다시 시도해 주세요.',
       'an update, a learning run or a Wi-Fi change of this module is running':
           '이 모듈은 업데이트·학습·Wi‑Fi 변경 중입니다. 끝난 뒤 다시 시도해 주세요.',
+      'nothing answers at':
+          '그 주소에서 허브가 응답하지 않습니다. 새 허브를 먼저 켜고 방화벽(TCP 55011)을 연 뒤 다시 시도해 주세요.',
+      'address:': '허브 주소는 192.168.0.10 같은 IPv4 주소여야 합니다.',
+      'port:': '포트는 1~65535 사이여야 합니다(기본 55011).',
+      'serials:': '모듈을 하나 이상 선택해 주세요.',
+      'HUB_ADDR_SAME': '모듈이 이미 그 주소를 쓰고 있습니다.',
+      'HUB_ADDR_BUSY': '모듈이 업데이트 중이라 지금은 바꿀 수 없습니다.',
+      'HUB_ADDR_TRIAL_PENDING': '모듈이 다른 설정을 시험하는 중입니다. 2분쯤 뒤 다시 시도해 주세요.',
+      'HUB_ADDR_STORE_FAILED': '모듈에 저장 공간이 부족해 주소를 저장하지 못했습니다.',
       'WIFI_SCAN_BUSY': '모듈이 업데이트 중이라 지금은 검색할 수 없습니다.',
       'WIFI_SCAN_FAILED': '모듈이 Wi‑Fi 검색에 실패했습니다. 다시 시도해 주세요.',
       'body larger than': '펌웨어 파일이 너무 큽니다.',
@@ -590,6 +669,43 @@ class HubClient {
         ScannedWifi.fromJson(n as Map<String, dynamic>),
     ];
   }
+
+  /// Hub address of one module.
+  Future<ModuleHubAddress> hubAddress(String serial) async =>
+      ModuleHubAddress.fromJson(
+        await _call(
+              'GET',
+              '/api/hub-address?serial=${Uri.encodeQueryComponent(serial)}',
+            )
+            as Map<String, dynamic>,
+      );
+
+  /// Hub address of every module the hub knows.
+  Future<List<ModuleHubAddress>> hubAddressAll() async => [
+    for (final row in await _call('GET', '/api/hub-address') as List<dynamic>)
+      ModuleHubAddress.fromJson(row as Map<String, dynamic>),
+  ];
+
+  /// Send [serials] to the hub at [address]:[port]. The hub refuses an
+  /// address where nothing answers unless [force]; a module that cannot reach
+  /// the new hub comes back on its own after about 2 minutes. [address] null
+  /// forgets a stored change.
+  Future<List<ModuleHubAddress>> setHubAddress(
+    List<String> serials,
+    String? address, {
+    int port = 55011,
+    bool force = false,
+  }) async => [
+    for (final row
+        in await _call('POST', '/api/hub-address', {
+              'serials': serials,
+              'address': address,
+              if (address != null) 'port': port,
+              if (force) 'force': true,
+            })
+            as List<dynamic>)
+      ModuleHubAddress.fromJson(row as Map<String, dynamic>),
+  ];
 
   /// Wi-Fi of every module the hub knows.
   Future<List<ModuleWifi>> wifiAll() async => [

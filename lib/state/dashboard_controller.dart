@@ -120,6 +120,24 @@ class DashboardController extends ChangeNotifier {
   Future<List<ScannedWifi>> scanModuleWifi(String serial) =>
       _liveHub.scanWifi(serial);
 
+  /// Hub address of one module (the change stored here and what it reports).
+  Future<ModuleHubAddress> moduleHubAddress(String serial) =>
+      _liveHub.hubAddress(serial);
+
+  /// Hub address of every module.
+  Future<List<ModuleHubAddress>> allModuleHubAddresses() =>
+      _liveHub.hubAddressAll();
+
+  /// Move [serials] to the hub at [address]:[port] (each module tries it for
+  /// 2 minutes and comes back if nothing there takes it). Null [address]
+  /// forgets a stored change.
+  Future<List<ModuleHubAddress>> setModuleHubAddress(
+    List<String> serials,
+    String? address, {
+    int port = 55011,
+    bool force = false,
+  }) => _liveHub.setHubAddress(serials, address, port: port, force: force);
+
   /// Wi-Fi of every module the hub knows.
   Future<List<ModuleWifi>> allModuleWifi() => _liveHub.wifiAll();
 
