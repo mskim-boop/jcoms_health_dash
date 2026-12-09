@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -12,7 +13,6 @@ import 'package:rhc_monitor/services/assignment_store.dart';
 import 'package:rhc_monitor/services/patient_repository.dart';
 import 'package:rhc_monitor/services/vital_data_service.dart';
 import 'package:rhc_monitor/state/dashboard_controller.dart';
-import 'package:rhc_monitor/widgets/alert_side_panel.dart';
 
 void main() {
   testWidgets(
@@ -31,20 +31,25 @@ void main() {
       for (final title in ['모니터링', '통계', '정보등록', '사용자', '센서 현황']) {
         expect(find.text(title), findsNothing);
       }
-      await _tap(tester, find.text('최근 알림'));
-      final alertsPanel = find.byType(AlertSidePanel);
-      expect(alertsPanel, findsOneWidget);
-      expect(find.byType(Dialog), findsNothing);
-      expect(find.text('알림 이력'), findsOneWidget);
+      expect(find.byTooltip('알림창 열기'), findsNothing);
+      expect(find.text('알림'), findsOneWidget);
+      await _tap(tester, find.text('알림'));
+      final dialog = find.byType(Dialog);
+      expect(dialog, findsOneWidget);
+      expect(tester.getCenter(dialog), const Offset(512, 360));
+      expect(find.byKey(const ValueKey('alert-pending-list')), findsOneWidget);
       expect(
-        find.descendant(
-          of: alertsPanel,
-          matching: find.text('심박동 · 55.00 bpm'),
-        ),
+        find.byKey(const ValueKey('alert-measurement-history')),
+        findsNothing,
+      );
+      expect(find.text('알림 이력'), findsOneWidget);
+      await _tap(tester, find.text('알림 이력'));
+      expect(
+        find.descendant(of: dialog, matching: find.text('심박동 · 55.00 bpm')),
         findsOneWidget,
       );
-      await _tap(tester, find.byTooltip('알림창 숨기기'));
-      expect(alertsPanel, findsNothing);
+      await _tap(tester, find.byTooltip('닫기'));
+      expect(dialog, findsNothing);
       expect(find.text('12뷰'), findsNothing);
 
       await _tap(tester, find.text('예시 환자 가'));
@@ -53,7 +58,6 @@ void main() {
       expect(find.text('201-1 · 베드 통계'), findsOneWidget);
       expect(find.text('201-1 · 호실 설정'), findsNothing);
       expect(find.text('평균 심박동 추이'), findsOneWidget);
-      final dialog = find.byType(Dialog);
       expect(
         find.descendant(of: dialog, matching: find.text('73.0 bpm')),
         findsWidgets,
@@ -92,7 +96,8 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    await _tap(tester, find.text('최근 알림'));
+    await _tap(tester, find.text('알림'));
+    await _tap(tester, find.text('알림 이력'));
 
     final history = find.byKey(const ValueKey('alert-measurement-history'));
     Finder inHistory(String text) =>
@@ -132,7 +137,7 @@ void main() {
     expect(inHistory('총 1건'), findsOneWidget);
     expect(inHistory('심박동 · 51.00 bpm'), findsOneWidget);
 
-    await _tap(tester, find.text('301-1호 심박 위험!'));
+    await _tap(tester, find.text('처리할 알림 2'));
     expect(history, findsNothing);
     expect(find.text('처리할 알림 2'), findsOneWidget);
     await _tap(tester, find.text('알림 이력'));
@@ -141,7 +146,7 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
-  testWidgets('Pending alert actions appear in the same panel history', (
+  testWidgets('Header opens pending alerts and the same dialog shows actions', (
     tester,
   ) async {
     await tester.binding.setSurfaceSize(const Size(1200, 800));
@@ -157,6 +162,12 @@ void main() {
     await tester.pumpAndSettle();
 
     await _tap(tester, find.text('201-3호 심박 위험!'));
+    expect(find.byType(Dialog), findsOneWidget);
+    expect(find.byKey(const ValueKey('alert-pending-list')), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('alert-measurement-history')),
+      findsNothing,
+    );
     expect(find.text('처리할 알림 1'), findsOneWidget);
     await _tap(tester, find.text('지속관찰'));
     expect(find.text('처리할 알림 1'), findsOneWidget);
@@ -179,7 +190,47 @@ void main() {
       tester.getTopLeft(inJournal('조치완료')).dy,
       lessThan(tester.getTopLeft(inJournal('지속관찰')).dy),
     );
+    await _tap(tester, find.byTooltip('닫기'));
     expect(find.byType(Dialog), findsNothing);
+    await _tap(tester, find.text('알림'));
+    expect(find.byType(Dialog), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('alert-measurement-history')),
+      findsOneWidget,
+    );
+    expect(find.text('처리할 알림 0'), findsOneWidget);
+    expect(find.text('확인할 알림이 없습니다.'), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('Pending actions show saving and a retryable save error', (
+    tester,
+  ) async {
+    final store = _FailingActionStore();
+    final controller = DashboardController(
+      patientRepository: _PatientFixture(),
+      vitalDataService: _ChangingVitals(),
+      assignmentStore: store,
+    );
+    await tester.pumpWidget(RhcMonitorApp(createController: () => controller));
+    await tester.pumpAndSettle();
+    await _tap(tester, find.text('알림'));
+
+    final complete = find.widgetWithText(OutlinedButton, '조치완료');
+    await tester.tap(complete);
+    await tester.pump();
+    expect(find.text('조치 저장 중…'), findsOneWidget);
+    expect(tester.widget<OutlinedButton>(complete).onPressed, isNull);
+    store.firstAction.completeError(StateError('테스트 저장 실패'));
+    await tester.pumpAndSettle();
+    expect(find.text('조치 저장 중…'), findsNothing);
+    expect(find.textContaining('조치 저장 실패'), findsOneWidget);
+    expect(tester.widget<OutlinedButton>(complete).onPressed, isNotNull);
+    expect(find.text('처리할 알림 1'), findsOneWidget);
+
+    await _tap(tester, complete);
+    expect(find.textContaining('조치 저장 실패'), findsNothing);
+    expect(find.text('처리할 알림 0'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
   });
 
@@ -345,7 +396,12 @@ void main() {
     await _tap(tester, find.widgetWithText(ChoiceChip, '정상'));
     expect(find.text('201-15호'), findsNothing);
     expect(find.text('3층 · 저장 기록 재생'), findsOneWidget);
-    await _tap(tester, find.byTooltip('알림창 열기'));
+    final bed = find.byKey(const ValueKey('301-1'));
+    final bedWidth = tester.getSize(bed).width;
+    expect(find.byTooltip('알림창 열기'), findsNothing);
+    await _tap(tester, find.text('알림'));
+    expect(find.byType(Dialog), findsOneWidget);
+    expect(tester.getSize(bed).width, bedWidth);
     expect(find.text('전체 층 알림'), findsOneWidget);
     await _tap(tester, find.byKey(const ValueKey('priority-201-15')));
     expect(find.byType(Dialog), findsNothing);
@@ -377,7 +433,9 @@ void main() {
         RhcMonitorApp(createController: () => controller),
       );
       await tester.pumpAndSettle();
-      await _tap(tester, find.byTooltip('알림창 열기'));
+      await _tap(tester, find.text('알림'));
+      expect(find.byType(Dialog), findsOneWidget);
+      expect(find.text('처리할 알림 1'), findsOneWidget);
       expect(find.text('201-3호 심박 위험!'), findsOneWidget);
       await _tap(tester, find.text('30분 후 다시 확인'));
       expect(find.text('201-3호 심박 위험!'), findsNothing);
@@ -385,6 +443,7 @@ void main() {
       await tester.pump(const Duration(seconds: 5));
       await tester.pumpAndSettle();
       expect(find.text('확인할 알림이 없습니다.'), findsOneWidget);
+      expect(find.text('처리할 알림 0'), findsOneWidget);
       expect(
         controller.alertJournal.any((e) => e['action'] == '보류 중 알림'),
         isTrue,
@@ -393,6 +452,7 @@ void main() {
       await tester.pump(const Duration(seconds: 5));
       await tester.pumpAndSettle();
       expect(find.text('재확인'), findsOneWidget);
+      expect(find.text('처리할 알림 1'), findsOneWidget);
       await _tap(tester, find.text('조치완료'));
       await _tap(tester, find.text('알림 이력'));
       await _tap(tester, find.text('조치 기록'));
@@ -767,5 +827,19 @@ class _MemoryStore extends AssignmentStore {
   @override
   Future<void> save(Iterable<Bed> beds) async {
     _beds = {for (final bed in beds) bed.label: bed};
+  }
+}
+
+class _FailingActionStore extends _MemoryStore {
+  final firstAction = Completer<void>();
+  bool _attempted = false;
+
+  @override
+  Future<void> appendAlertEntries(List<Map<String, dynamic>> values) async {
+    if (!_attempted && values.any((entry) => entry['action'] == '조치완료')) {
+      _attempted = true;
+      await firstAction.future;
+    }
+    await super.appendAlertEntries(values);
   }
 }
