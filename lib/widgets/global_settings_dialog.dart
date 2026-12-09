@@ -338,7 +338,7 @@ class _GlobalSettingsState extends State<_GlobalSettings>
                         const Padding(
                           padding: EdgeInsets.fromLTRB(6, 12, 6, 0),
                           child: Text(
-                            '저장하면 모든 층의 카드, 우선 확인 목록과 최근 알림을 이 범위로 판정합니다.',
+                            '저장하면 모든 층의 카드, 처리할 알림과 알림 이력을 이 범위로 판정합니다.',
                           ),
                         ),
                         const SizedBox(height: 10),
