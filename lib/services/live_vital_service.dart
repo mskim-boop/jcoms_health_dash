@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import '../models/vital_row.dart';
+import 'hub_access.dart';
 import 'vital_source.dart';
 
 /// Live values from the MedicalRadar hub API (`GET /api/live`).
@@ -13,10 +14,12 @@ import 'vital_source.dart';
 ///   공실 → absent, 판정중 / offline / hub down → no row (측정 대기),
 ///   재실 without a heart or breath value yet → that vital is NaN (gray).
 class LiveVitalService implements VitalSource {
-  LiveVitalService(this.baseUrl, {HttpClient? client})
-    : _client =
-          client ??
-          (HttpClient()..connectionTimeout = const Duration(seconds: 2));
+  LiveVitalService(this.baseUrl, {HttpClient? client, String? accessCode})
+    : _access = HubAccess.parse(accessCode),
+      _client =
+          client ?? HubAccess.clientFor(baseUrl, HubAccess.parse(accessCode));
+
+  final HubAccess? _access;
 
   final String baseUrl;
   final HttpClient _client;
@@ -61,6 +64,7 @@ class LiveVitalService implements VitalSource {
       final request = await _client
           .getUrl(Uri.parse('$baseUrl/api/live'))
           .timeout(const Duration(seconds: 3));
+      _access?.authorize(request);
       final response = await request.close().timeout(
         const Duration(seconds: 3),
       );
@@ -118,6 +122,7 @@ class LiveVitalService implements VitalSource {
             ),
           )
           .timeout(const Duration(seconds: 3));
+      _access?.authorize(request);
       final response = await request.close().timeout(
         const Duration(seconds: 20),
       );

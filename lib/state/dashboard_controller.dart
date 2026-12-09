@@ -38,15 +38,16 @@ class DashboardController extends ChangeNotifier {
        _exitApp = exitApp ?? (() => exit(0)),
        _patientRepository = patientRepository ?? PatientRepository(),
        _sourceInjected = vitalDataService != null,
-       _hubClientFactory = hubClientFactory ?? HubClient.new,
+       _hubClientFactory = hubClientFactory,
        _vitals = vitalDataService ?? VitalDataService(),
        _assignmentStore = assignmentStore ?? AssignmentStore();
 
   final DateTime Function() _clock;
   final PatientRepository _patientRepository;
   final bool _sourceInjected;
-  final HubClient Function(String url) _hubClientFactory;
+  final HubClient Function(String url)? _hubClientFactory;
   HubClient? _hub;
+  String? _hubKey;
   List<HubModule> _modules = const [];
   int _moduleTick = 0;
   final AppUpdater _updater;
@@ -108,9 +109,12 @@ class DashboardController extends ChangeNotifier {
   HubClient? get _hubClient {
     final url = _settings.hubUrl;
     if (url == null) return null;
-    if (_hub?.baseUrl != url) {
+    final code = _settings.hubAccessCode;
+    final key = '$url ${code ?? ''}';
+    if (_hub == null || _hubKey != key) {
       _hub?.close();
-      _hub = _hubClientFactory(url);
+      _hub = _hubClientFactory?.call(url) ?? HubClient(url, accessCode: code);
+      _hubKey = key;
     }
     return _hub;
   }
@@ -253,7 +257,7 @@ class DashboardController extends ChangeNotifier {
 
   VitalSource _sourceFor(MonitorSettings settings) => settings.hubUrl == null
       ? VitalDataService()
-      : LiveVitalService(settings.hubUrl!);
+      : LiveVitalService(settings.hubUrl!, accessCode: settings.hubAccessCode);
   final AssignmentStore _assignmentStore;
   final _sourceBeds = <String, Bed>{};
   RoomLayout _sourceRooms = {};
@@ -565,7 +569,9 @@ class DashboardController extends ChangeNotifier {
         '${bed.label} 침상에 환자가 배정되어 있습니다. 호실 설정에서 배정을 해제한 뒤 줄여 주세요.',
       );
     }
-    if (!_sourceInjected && next.hubUrl != _settings.hubUrl) {
+    if (!_sourceInjected &&
+        (next.hubUrl != _settings.hubUrl ||
+            next.hubAccessCode != _settings.hubAccessCode)) {
       _timer?.cancel();
       _timer = null;
       _vitals.close();

@@ -8,6 +8,7 @@ class DashboardRelease {
     required this.version,
     required this.sha256,
     required this.size,
+    this.signature,
     this.uploaded,
     this.note,
   });
@@ -16,6 +17,10 @@ class DashboardRelease {
   final String version;
   final String sha256;
   final int size;
+
+  /// Base64 RSA signature of the zip by the development PC's key; the
+  /// installer refuses a build without a valid one.
+  final String? signature;
 
   /// When it reached the hub (`YYYY-MM-DD HH:MM:SS`).
   final String? uploaded;
@@ -28,10 +33,12 @@ class DashboardRelease {
     final size = json['size'];
     if (version is! String || sha is! String || size is! int) return null;
     final note = json['note'];
+    final signature = json['signature'];
     return DashboardRelease(
       version: version,
       sha256: sha,
       size: size,
+      signature: signature is String && signature.isNotEmpty ? signature : null,
       uploaded: json['uploaded'] as String?,
       note: note is String && note.isNotEmpty ? note : null,
     );
@@ -42,17 +49,28 @@ class DashboardRelease {
 ///
 /// The work is done by a PowerShell script that runs after this program
 /// exits (Windows keeps a running exe's files locked): it checks the zip's
-/// SHA-256, unpacks it, backs the current program up (records/ stays where
+/// SHA-256 and its signature against [AppUpdater.signingKeyXml] (the
+/// development PC's public key), unpacks it, backs the current program up (records/ stays where
 /// it is, untouched), copies the new files over and starts the dashboard. If
 /// copying fails it puts the backup back and starts the old dashboard.
 class AppUpdater {
   AppUpdater({String? installDir})
-    : installDir =
-          installDir ?? File(Platform.resolvedExecutable).parent.path;
+    : installDir = installDir ?? File(Platform.resolvedExecutable).parent.path;
 
   final String installDir;
 
   static const exeName = 'rhc_monitor_v2.exe';
+
+  /// Public half of the development PC's signing key (the private key is
+  /// %USERPROFILE%\.medicalradar\dashboard-signing-key.pem there; the same
+  /// key as PUBLIC_N in MedicalRadar's server/dashboard_store.py).
+  static const signingKeyXml =
+      '<RSAKeyValue><Modulus>'
+      'tf/p0P7hWtFoTFWaQn4MdAMgbdY+8mB9tfrvbKyvnKp+1RMYr6uMOvTH4vbVD5Dgx8Y7eXi30SwW8NkncZ1h5geiunrseNRK680LQKYI1pOpaaRYgFTzMYApIpbbEUvO'
+      'CbbzfLZ9Kktmv+yPC43R6fsErNLq8vkgajLwSB2lbF3giwY6NWZylPfXDLRSqgxHoeho51g2BnAARFUYGoeC3VFvCcTLMSXb6UH8f+nQ1lQiCw+ysJNAgv87HlRLULeT'
+      'lpUPhY+txOzW+zMXxMlEacJzZP/6NwYyCfaiwNkhZL6p9CIXP7WRsj0qyutJjXvvL3aBdigSYoI9DhZtYGK4P5THdcu8imXxAmq781A5PpE8EoyzBq9jC+iKs4uSDqHt'
+      '3Bz7FZEzDGp0AbNZdeeZj0yjCnJ4pm37QxwSR5leYCZA/EuaJLr4rSaXb+8loB5cpcyD8c1UDG6ClcTvhg2/368kwCQBeAEYjHu5Rsa94J9g/+HGP9SoD+eW4BhoG/sD'
+      '</Modulus><Exponent>AQAB</Exponent></RSAKeyValue>';
 
   /// The build name in version.txt next to the exe; null when there is none
   /// (a development run, or an install made before network updates).
@@ -68,6 +86,7 @@ class AppUpdater {
   bool offers(DashboardRelease? release) {
     final local = localVersion;
     return release != null &&
+        release.signature != null &&
         local != null &&
         release.version != local &&
         File('$installDir\\$exeName').existsSync();
@@ -80,35 +99,39 @@ class AppUpdater {
 
   /// Start the installer script for [zip] and leave this program: the
   /// caller exits right after (the script waits for that).
-  Future<void> launchInstaller(File zip, DashboardRelease release) async {
+  Future<void> launchInstaller(
+    File zip,
+    DashboardRelease release, {
+    String keyXml = signingKeyXml,
+  }) async {
     final script = File('${zip.parent.path}\\install-update.ps1');
     await script.writeAsString(installerScript, flush: true);
-    await Process.start(
-      'powershell.exe',
-      [
-        '-NoProfile',
-        '-ExecutionPolicy',
-        'Bypass',
-        '-WindowStyle',
-        'Hidden',
-        '-File',
-        script.path,
-        '-WaitPid',
-        '$pid',
-        '-Zip',
-        zip.path,
-        '-Sha256',
-        release.sha256,
-        '-Dir',
-        installDir,
-      ],
-      mode: ProcessStartMode.detached,
-    );
+    await Process.start('powershell.exe', [
+      '-NoProfile',
+      '-ExecutionPolicy',
+      'Bypass',
+      '-WindowStyle',
+      'Hidden',
+      '-File',
+      script.path,
+      '-WaitPid',
+      '$pid',
+      '-Zip',
+      zip.path,
+      '-Sha256',
+      release.sha256,
+      '-Dir',
+      installDir,
+      '-Signature',
+      release.signature ?? '',
+      '-KeyXml',
+      keyXml,
+    ], mode: ProcessStartMode.detached);
   }
 
   /// The installer (written next to the download each time).
   static const installerScript = r'''
-param([int]$WaitPid, [string]$Zip, [string]$Sha256, [string]$Dir)
+param([int]$WaitPid, [string]$Zip, [string]$Sha256, [string]$Dir, [string]$Signature, [string]$KeyXml)
 $ErrorActionPreference = 'Stop'
 $log = Join-Path (Split-Path $Zip) 'install-update.log'
 function Log($text) { Add-Content -Path $log -Value ((Get-Date -Format 'yyyy-MM-dd HH:mm:ss') + ' ' + $text) -Encoding UTF8 }
@@ -120,6 +143,13 @@ try {
   try { Wait-Process -Id $WaitPid -Timeout 60 -ErrorAction SilentlyContinue } catch {}
   Start-Sleep -Milliseconds 500
   if ((Get-FileHash -Algorithm SHA256 -Path $Zip).Hash -ne $Sha256.ToUpper()) { throw 'SHA-256 does not match the hub' }
+  if (-not $Signature) { throw 'unsigned update' }
+  $rsa = New-Object System.Security.Cryptography.RSACryptoServiceProvider
+  $rsa.FromXmlString($KeyXml)
+  $digest = [System.Security.Cryptography.SHA256]::Create().ComputeHash([System.IO.File]::ReadAllBytes($Zip))
+  $oid = [System.Security.Cryptography.CryptoConfig]::MapNameToOID('SHA256')
+  if (-not $rsa.VerifyHash($digest, $oid, [Convert]::FromBase64String($Signature))) { throw 'signature does not match the development PC key' }
+  Log 'signature ok'
   if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
   Add-Type -AssemblyName System.IO.Compression.FileSystem
   [System.IO.Compression.ZipFile]::ExtractToDirectory($Zip, $stage)

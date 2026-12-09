@@ -8,6 +8,12 @@ By default the zip goes to a GitHub release (tag dashboard-<commit>) of this pub
 hub PC fetches the latest release within about 5 minutes (server/dashboard_feed.py in MedicalRadar),
 so this PC may be anywhere with internet. Needs the gh CLI, signed in with push rights.
 
+Every build is signed with this PC's private key (%USERPROFILE%/.medicalradar/dashboard-signing-key.pem,
+RSA-3072; needs the Python package cryptography). The hub and the dashboards' installer accept only
+builds whose signature matches the public key built into them, so a forged release, a hijacked
+GitHub account or a tampered download on the LAN cannot install anything. Keep the key file on this
+PC only and back it up offline; a new key means new hub and dashboard builds installed by hand.
+
 The zip (build/update/dashboard-<commit>.zip) holds the Release folder, the Visual C++ runtime DLLs
 and version.txt with the commit. Dashboards compare that with their own version.txt and offer
 "새 버전 업데이트"; the hub keeps the newest three builds (server/dashboard_store.py in MedicalRadar).
@@ -15,6 +21,7 @@ With --hub, this PC must be in that hub's --api-allow list.
 """
 
 import argparse
+import base64
 import os
 import shutil
 import subprocess
@@ -28,6 +35,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 RELEASE = ROOT / "build" / "windows" / "x64" / "runner" / "Release"
 REPO = "mskim-boop/jcoms_health_dash"
+KEY = Path(os.environ.get("USERPROFILE", str(Path.home()))) / ".medicalradar" / "dashboard-signing-key.pem"
 RUNTIME = ["msvcp140.dll", "vcruntime140.dll", "vcruntime140_1.dll"]
 # changed by every local build or pub get; not part of what is shipped
 NOISE = ("pubspec.lock", "windows/flutter/", "analysis_options.yaml")
@@ -77,11 +85,27 @@ def make_zip(name):
     return out
 
 
+def sign(path):
+    """Write <zip>.sig (base64 RSA PKCS#1 v1.5 SHA-256 signature) and answer it."""
+    try:
+        from cryptography.hazmat.primitives import hashes, serialization
+        from cryptography.hazmat.primitives.asymmetric import padding
+    except ImportError:
+        sys.exit("pip install cryptography (needed to sign builds)")
+    if not KEY.is_file():
+        sys.exit(f"signing key missing: {KEY} (only the development PC has it)")
+    key = serialization.load_pem_private_key(KEY.read_bytes(), None)
+    signature = base64.b64encode(key.sign(path.read_bytes(), padding.PKCS1v15(), hashes.SHA256())).decode()
+    path.with_name(path.name + ".sig").write_text(signature, encoding="ascii")
+    return signature
+
+
 def upload(hub, path, note):
     req = urllib.request.Request(hub.rstrip("/") + "/api/dashboard", data=path.read_bytes())
     req.add_header("Content-Type", "application/octet-stream")
     req.add_header("X-MedicalRadar-Action", "dashboard")
     req.add_header("X-Note", urllib.parse.quote(note))
+    req.add_header("X-Signature", path.with_name(path.name + ".sig").read_text(encoding="ascii"))
     try:
         with urllib.request.urlopen(req, timeout=300) as response:
             return response.read().decode("utf-8")
@@ -97,7 +121,8 @@ def publish_github(path, name, note):
     tag = f"dashboard-{name}"
     head = git("rev-parse", "HEAD")
     notes = note or "대시보드 업데이트"
-    run = subprocess.run(["gh", "release", "create", tag, str(path), "--repo", REPO, "--target", head,
+    sig = path.with_name(path.name + ".sig")
+    run = subprocess.run(["gh", "release", "create", tag, str(path), str(sig), "--repo", REPO, "--target", head,
                           "--title", f"대시보드 {name}", "--notes", notes, "--latest"],
                          cwd=ROOT, capture_output=True, text=True)
     if run.returncode:
@@ -117,6 +142,7 @@ def main():
     if not args.skip_build:
         build()
     path = make_zip(name)
+    sign(path)
     print(f"{path}  ({path.stat().st_size / 2**20:.1f} MB, version {name})")
     if args.zip_only:
         return
