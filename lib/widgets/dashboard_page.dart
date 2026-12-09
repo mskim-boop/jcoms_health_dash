@@ -10,6 +10,7 @@ import '../theme/app_theme.dart';
 import 'alerts_dialog.dart';
 import 'dashboard_bed.dart';
 import 'dashboard_toolbar.dart';
+import 'dashboard_update_dialog.dart';
 import 'firmware_rollout_dialog.dart';
 import 'global_settings_dialog.dart';
 import 'record_page.dart';
@@ -206,6 +207,9 @@ class _DashboardPageState extends State<DashboardPage> {
                   onSettings: () => showGlobalSettings(context, controller),
                   onFirmwareUpdate: () =>
                       showFirmwareRolloutDialog(context, controller),
+                  dashboardUpdate: controller.dashboardUpdate?.version,
+                  onDashboardUpdate: () =>
+                      showDashboardUpdateDialog(context, controller),
                 ),
                 SizedBox(height: compactHeader ? 7 : 14),
                 _DashboardHeader(
