@@ -63,6 +63,89 @@ class DashboardController extends ChangeNotifier {
   /// every 10 minutes while the hub is connected.
   DashboardRelease? get dashboardUpdate => _dashboardUpdate;
 
+  /// When the automatic install starts (60 s countdown), or null.
+  DateTime? get autoUpdateAt => _autoUpdateAt;
+  DateTime? _autoUpdateAt;
+  DateTime? _autoUpdatePostponed;
+
+  /// Seconds left before the automatic install, or null.
+  int? get autoUpdateSecondsLeft {
+    final at = _autoUpdateAt;
+    if (at == null) return null;
+    final left = at.difference(_clock()).inMilliseconds;
+    return left <= 0 ? 0 : (left / 1000).ceil();
+  }
+
+  /// A build waits for automatic install until no alert is open.
+  bool get autoUpdateWaitsForAlerts =>
+      _dashboardUpdate != null &&
+      settings.autoUpdate &&
+      _autoUpdateAt == null &&
+      !_installingUpdate &&
+      _hasOpenAlert;
+
+  /// True from the start of an install (download) until this program exits.
+  bool get installingUpdate => _installingUpdate;
+  bool _installingUpdate = false;
+
+  /// Bytes of the automatic install's download so far.
+  int get updateReceived => _updateReceived;
+  int _updateReceived = 0;
+
+  /// Why the last automatic install did not happen; it retries in 30 min.
+  String? autoUpdateError;
+
+  static const autoUpdateCountdown = Duration(seconds: 60);
+  static const autoUpdatePostpone = Duration(hours: 1);
+
+  bool get _hasOpenAlert => allBeds
+      .where((b) => !b.isVacant)
+      .any((b) => visibleAlert(DashboardBed(b, vitalFor(b), settings)));
+
+  /// Staff pressed [나중에]: ask again in an hour.
+  void postponeAutoUpdate() {
+    _autoUpdateAt = null;
+    _autoUpdatePostponed = _clock().add(autoUpdatePostpone);
+    notifyListeners();
+  }
+
+  /// Called every live tick: start, hold or finish the countdown.
+  void _stepAutoUpdate() {
+    final now = _clock();
+    final postponed = _autoUpdatePostponed;
+    if (_dashboardUpdate == null ||
+        !settings.autoUpdate ||
+        _installingUpdate ||
+        (postponed != null && now.isBefore(postponed)) ||
+        _hasOpenAlert) {
+      _autoUpdateAt = null; // an alert cancels a running countdown
+      return;
+    }
+    final at = _autoUpdateAt;
+    if (at == null) {
+      _autoUpdateAt = now.add(autoUpdateCountdown);
+    } else if (!now.isBefore(at)) {
+      _autoUpdateAt = null;
+      unawaited(_autoInstall());
+    }
+  }
+
+  Future<void> _autoInstall() async {
+    try {
+      autoUpdateError = null;
+      await installDashboardUpdate(
+        progress: (received) {
+          _updateReceived = received;
+          if (!_disposed) notifyListeners();
+        },
+      );
+    } catch (error) {
+      autoUpdateError = error is StateError ? error.message : '$error';
+      _autoUpdatePostponed = _clock().add(const Duration(minutes: 30));
+      if (!_disposed) notifyListeners();
+    }
+  }
+
   Future<void> _checkDashboardUpdate() async {
     final hub = _hubClient;
     if (hub == null) return;
@@ -81,9 +164,20 @@ class DashboardController extends ChangeNotifier {
   }) async {
     final release = _dashboardUpdate;
     if (release == null) throw StateError('설치할 업데이트가 없습니다.');
-    final target = _updater.downloadTarget(release);
-    await _liveHub.downloadDashboard(release, target, progress: progress);
-    await _updater.launchInstaller(target, release);
+    if (_installingUpdate) throw StateError('이미 업데이트를 설치하고 있습니다.');
+    _installingUpdate = true;
+    _autoUpdateAt = null;
+    _updateReceived = 0;
+    if (!_disposed) notifyListeners();
+    try {
+      final target = _updater.downloadTarget(release);
+      await _liveHub.downloadDashboard(release, target, progress: progress);
+      await _updater.launchInstaller(target, release);
+    } catch (_) {
+      _installingUpdate = false;
+      if (!_disposed) notifyListeners();
+      rethrow;
+    }
     _exitApp();
   }
 
@@ -527,6 +621,7 @@ class DashboardController extends ChangeNotifier {
             _alerts = null;
             _measurements = null;
             await _scanAlerts();
+            _stepAutoUpdate();
             if (!_disposed) notifyListeners();
           }),
         );

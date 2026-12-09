@@ -114,6 +114,7 @@ class MonitorSettings {
     String? hubAccessCode,
     String hospitalName = defaultHospitalName,
     List<LayoutPreset> layoutPresets = const [],
+    this.autoUpdate = true,
   }) : hubAccessCode = (hubAccessCode?.trim().isEmpty ?? true)
            ? null
            : hubAccessCode!.trim(),
@@ -191,6 +192,10 @@ class MonitorSettings {
 
   static const maxPresets = 50;
 
+  /// Install a new dashboard build by itself: once no alert is open, after
+  /// a 60 s countdown that staff can postpone. Off: only the update button.
+  final bool autoUpdate;
+
   static bool isValidHubUrl(String value) {
     final uri = Uri.tryParse(value);
     return uri != null &&
@@ -210,6 +215,7 @@ class MonitorSettings {
     hubAccessCode: hubAccessCode,
     hospitalName: hospitalName,
     layoutPresets: layoutPresets ?? this.layoutPresets,
+    autoUpdate: autoUpdate,
   );
 
   Map<String, Object?> toJson() => {
@@ -224,6 +230,7 @@ class MonitorSettings {
     'hospital': hospitalName,
     if (layoutPresets.isNotEmpty)
       'presets': [for (final p in layoutPresets) p.toJson()],
+    if (!autoUpdate) 'autoUpdate': false,
   };
 
   factory MonitorSettings.fromJson(Map<String, dynamic> json) {
@@ -247,6 +254,7 @@ class MonitorSettings {
         for (final p in (json['presets'] as List<dynamic>? ?? const []))
           LayoutPreset.fromJson(p as Map<String, dynamic>),
       ],
+      autoUpdate: json['autoUpdate'] as bool? ?? true,
     );
   }
 }
