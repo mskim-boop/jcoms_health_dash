@@ -5,10 +5,13 @@ import '../logic/alert_statistics.dart';
 import '../logic/record_range.dart';
 import '../models/vital_level.dart';
 import '../theme/app_theme.dart';
+import 'alert_presentation.dart';
+import 'dashboard_bed.dart';
 import 'record_page.dart';
 
 const _pageSize = 12;
 final _alertTime = DateFormat('yyyy.MM.dd HH:mm:ss');
+const _viewInsets = EdgeInsets.fromLTRB(24, 0, 24, 18);
 
 enum _Severity {
   all('전체 단계', null),
@@ -42,6 +45,15 @@ class _AlertHistoryState extends State<AlertHistory> {
   _Severity _severity = _Severity.all;
   int _floor = 0;
   int _page = 0;
+  final _measurementScroll = ScrollController();
+  final _journalScroll = ScrollController();
+
+  @override
+  void dispose() {
+    _measurementScroll.dispose();
+    _journalScroll.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -50,21 +62,25 @@ class _AlertHistoryState extends State<AlertHistory> {
 
     return Column(
       children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(12, 4, 12, 0),
-          child: SegmentedButton<_HistoryView>(
-            expandedInsets: EdgeInsets.zero,
-            showSelectedIcon: false,
-            segments: const [
-              ButtonSegment(
-                value: _HistoryView.measurements,
-                label: Text('측정 경보'),
-              ),
-              ButtonSegment(value: _HistoryView.actions, label: Text('조치 기록')),
-            ],
-            selected: {_view},
-            onSelectionChanged: (selection) =>
-                setState(() => _view = selection.single),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(24, 6, 24, 6),
+            child: Wrap(
+              spacing: 6,
+              children: [
+                _viewButton(
+                  _HistoryView.measurements,
+                  '측정 경보',
+                  Icons.monitor_heart_outlined,
+                ),
+                _viewButton(
+                  _HistoryView.actions,
+                  '조치 기록',
+                  Icons.assignment_turned_in_outlined,
+                ),
+              ],
+            ),
           ),
         ),
         Expanded(
@@ -73,6 +89,31 @@ class _AlertHistoryState extends State<AlertHistory> {
               : _journal(),
         ),
       ],
+    );
+  }
+
+  Widget _viewButton(_HistoryView view, String text, IconData icon) {
+    final selected = view == _view;
+    return Semantics(
+      selected: selected,
+      child: TextButton.icon(
+        style: TextButton.styleFrom(
+          minimumSize: const Size(0, 40),
+          foregroundColor: selected
+              ? AppColors.floorBtnSelected
+              : AppColors.textPrimary,
+          backgroundColor: selected ? AppColors.cardBg : Colors.transparent,
+          side: selected ? const BorderSide(color: AppColors.cardBorder) : null,
+          textStyle: TextStyle(
+            fontFamily: 'NotoSansKR',
+            fontWeight: selected ? FontWeight.w800 : FontWeight.w500,
+          ),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+        ),
+        onPressed: () => setState(() => _view = view),
+        icon: Icon(icon, size: 18),
+        label: Text(text),
+      ),
     );
   }
 
@@ -94,177 +135,328 @@ class _AlertHistoryState extends State<AlertHistory> {
     final pageCount = (alerts.length / _pageSize).ceil();
     final page = _page.clamp(0, pageCount > 0 ? pageCount - 1 : 0);
 
-    return ListView(
-      key: const ValueKey('alert-measurement-history'),
-      padding: const EdgeInsets.all(12),
-      children: [
-        RecordFilters(
-          period: _period,
-          floor: _floor,
-          range: range,
-          onPeriodChanged: (value) => setState(() {
-            _period = value;
-            _page = 0;
-          }),
-          onFloorChanged: (value) => setState(() {
-            _floor = value;
-            _page = 0;
-          }),
-          extraFilter: RecordFilter(
-            label: '단계',
-            value: _severity,
-            options: {
-              for (final option in _Severity.values) option: option.label,
-            },
-            onChanged: (value) => setState(() {
-              _severity = value;
+    return Scrollbar(
+      controller: _measurementScroll,
+      child: ListView(
+        controller: _measurementScroll,
+        key: const ValueKey('alert-measurement-history'),
+        padding: _viewInsets,
+        children: [
+          RecordFilters(
+            period: _period,
+            floor: _floor,
+            range: range,
+            onPeriodChanged: (value) => setState(() {
+              _period = value;
               _page = 0;
             }),
+            onFloorChanged: (value) => setState(() {
+              _floor = value;
+              _page = 0;
+            }),
+            extraFilter: RecordFilter(
+              label: '단계',
+              value: _severity,
+              options: {
+                for (final option in _Severity.values) option: option.label,
+              },
+              onChanged: (value) => setState(() {
+                _severity = value;
+                _page = 0;
+              }),
+            ),
           ),
-        ),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(4, 8, 4, 8),
-          child: Row(
-            children: [
-              Text(
-                '총 ${recordCountFormat.format(alerts.length)}건',
-                style: const TextStyle(fontWeight: FontWeight.w700),
-              ),
-              if (pageCount > 1)
-                Expanded(
-                  child: RecordPagination(
+          _HistorySummary(
+            count: alerts.length,
+            description: '같은 유형·단계가 이어지면 침상별로 1건으로 집계합니다.',
+            pagination: pageCount > 1
+                ? RecordPagination(
                     page: page,
                     pageCount: pageCount,
                     onPageChanged: (page) => setState(() => _page = page),
-                  ),
-                ),
-            ],
+                  )
+                : null,
           ),
-        ),
-        const Padding(
-          padding: EdgeInsets.fromLTRB(4, 0, 4, 8),
-          child: Text(
-            '같은 유형과 단계가 이어지면 침상별로 1건으로 집계합니다.',
-            style: recordSecondaryStyle,
-          ),
-        ),
-        if (alerts.isEmpty)
-          RecordEmpty(
-            message: range == null
-                ? '기록 시각이 있는 측정 데이터가 없습니다.'
-                : '선택한 조건에 해당하는 알림이 없습니다.',
-          )
-        else
-          for (final alert in alerts.skip(page * _pageSize).take(_pageSize))
-            Padding(
-              padding: const EdgeInsets.only(bottom: 8),
-              child: _MeasurementCard(alert),
+          if (alerts.isEmpty)
+            RecordEmpty(
+              message: range == null
+                  ? '기록 시각이 있는 측정 데이터가 없습니다.'
+                  : '선택한 조건에 해당하는 알림이 없습니다.',
+            )
+          else
+            ClipRRect(
+              borderRadius: BorderRadius.circular(10),
+              child: Column(
+                children: [
+                  const _HistoryHeader(),
+                  for (final alert
+                      in alerts.skip(page * _pageSize).take(_pageSize))
+                    _HistoryLine(
+                      condition: alert.level == VitalLevel.red
+                          ? BedCondition.danger
+                          : BedCondition.caution,
+                      patient: '${alert.bed.label}호 · ${alert.bed.name}',
+                      reason: _measurementText(alert),
+                      time: alert.recordedAt,
+                    ),
+                ],
+              ),
             ),
-      ],
+        ],
+      ),
     );
   }
 
   Widget _journal() {
     final journal = widget.journal;
-    return ListView.builder(
-      key: const ValueKey('alert-action-history'),
-      padding: const EdgeInsets.all(12),
-      itemCount: journal.isEmpty ? 2 : journal.length + 1,
-      itemBuilder: (context, index) {
-        if (index == 0) {
-          return const Padding(
-            padding: EdgeInsets.fromLTRB(4, 0, 4, 8),
-            child: Text(
-              '침상별 조치와 상태 변경을 최신순으로 표시합니다.',
-              style: recordSecondaryStyle,
-            ),
+    return Scrollbar(
+      controller: _journalScroll,
+      child: ListView.builder(
+        controller: _journalScroll,
+        key: const ValueKey('alert-action-history'),
+        padding: _viewInsets,
+        itemCount: journal.isEmpty ? 2 : journal.length + 2,
+        itemBuilder: (context, index) {
+          if (index == 0) {
+            return _HistorySummary(
+              count: journal.length,
+              description: '침상별 조치와 상태 변경을 최신순으로 표시합니다.',
+            );
+          }
+          if (journal.isEmpty) {
+            return const RecordEmpty(message: '저장된 조치 기록이 없습니다.');
+          }
+          if (index == 1) {
+            return const ClipRRect(
+              borderRadius: BorderRadius.vertical(top: Radius.circular(10)),
+              child: _HistoryHeader(showAction: true),
+            );
+          }
+          final entry = journal[journal.length + 1 - index];
+          final line = _HistoryLine(
+            condition: _journalCondition(entry),
+            patient: '${entry['bed']}호 · ${entry['patient']}',
+            reason: entry['reason']?.toString() ?? '',
+            time: alertLocalTime(entry['time']),
+            action: entry['action']?.toString() ?? '—',
           );
-        }
-        if (journal.isEmpty) {
-          return const RecordEmpty(message: '저장된 조치 기록이 없습니다.');
-        }
-        final entry = journal[journal.length - index];
-        final time = DateTime.tryParse(entry['time']?.toString() ?? '');
-        final reason = entry['reason']?.toString() ?? '';
-        return Padding(
-          padding: const EdgeInsets.only(bottom: 8),
-          child: RecordCard(
-            title: '${entry['bed']}호 · ${entry['patient']}',
-            trailing: Text(
-              '${entry['action']}',
-              style: const TextStyle(
-                color: AppColors.floorBtnSelected,
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                if (reason.isNotEmpty) Text(reason),
-                Text(
-                  time == null ? '시각 확인 불가' : _alertTime.format(time.toLocal()),
-                  style: recordSecondaryStyle,
-                ),
-              ],
-            ),
-          ),
-        );
-      },
-    );
-  }
-}
-
-class _MeasurementCard extends StatelessWidget {
-  const _MeasurementCard(this.alert);
-
-  final AlertEvent alert;
-
-  @override
-  Widget build(BuildContext context) {
-    final value = [
-      alert.value.toStringAsFixed(2),
-      if (alert.metric.unit.isNotEmpty) alert.metric.unit,
-    ].join(' ');
-    return RecordCard(
-      title: '${alert.bed.label}호 · ${alert.bed.name}',
-      trailing: _LevelLabel(alert.level),
-      child: Wrap(
-        spacing: 12,
-        runSpacing: 4,
-        crossAxisAlignment: WrapCrossAlignment.center,
-        children: [
-          Text('${alert.metric.label} · $value'),
-          Text(
-            _alertTime.format(alert.recordedAt),
-            style: recordSecondaryStyle,
-          ),
-        ],
+          return index == journal.length + 1
+              ? ClipRRect(
+                  borderRadius: const BorderRadius.vertical(
+                    bottom: Radius.circular(10),
+                  ),
+                  child: line,
+                )
+              : line;
+        },
       ),
     );
   }
 }
 
-class _LevelLabel extends StatelessWidget {
-  const _LevelLabel(this.level);
+String _measurementText(AlertEvent alert) => switch (alert.metric) {
+  AlertMetric.heart => '심박 ${alert.value.toStringAsFixed(0)} BPM',
+  AlertMetric.respiration => '호흡 ${alert.value.toStringAsFixed(0)} RPM',
+  AlertMetric.fall => '낙상 ${alert.level.alertText}',
+};
 
-  final VitalLevel level;
+final _recordedSeverity = RegExp(r'^(?:낙상|심박|호흡) (위험|주의)(?: |$)');
+
+BedCondition? _journalCondition(Map<String, dynamic> entry) {
+  // Transition entries have the original signal. Older entries and manual
+  // actions only have the recorded reason; never use the bed's current state.
+  final levels = entry['signal']?.toString().split('/');
+  if (levels != null && levels.contains('red')) return BedCondition.danger;
+  if (levels != null && levels.contains('orange')) return BedCondition.caution;
+  if (entry['action'] == '위험') return BedCondition.danger;
+  if (entry['action'] == '주의') return BedCondition.caution;
+
+  final recordedLevels = [
+    for (final reason in (entry['reason']?.toString() ?? '').split(' · '))
+      _recordedSeverity.firstMatch(reason)?[1],
+  ];
+  if (recordedLevels.contains('위험')) return BedCondition.danger;
+  if (recordedLevels.contains('주의')) return BedCondition.caution;
+  return null;
+}
+
+class _HistorySummary extends StatelessWidget {
+  const _HistorySummary({
+    required this.count,
+    required this.description,
+    this.pagination,
+  });
+
+  final int count;
+  final String description;
+  final Widget? pagination;
 
   @override
-  Widget build(BuildContext context) {
-    final danger = level == VitalLevel.red;
-    return Row(
-      mainAxisSize: MainAxisSize.min,
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.symmetric(horizontal: 3, vertical: 5),
+    child: Row(
       children: [
-        DecoratedBox(
-          decoration: BoxDecoration(
-            color: danger ? AppColors.statusRed : AppColors.statusOrange,
-            shape: BoxShape.circle,
+        Expanded(
+          child: Wrap(
+            spacing: 12,
+            runSpacing: 2,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Text(
+                '총 ${recordCountFormat.format(count)}건',
+                style: const TextStyle(
+                  fontSize: 17,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+              Text(description, style: const TextStyle(fontSize: 13)),
+            ],
           ),
-          child: const SizedBox.square(dimension: 8),
         ),
-        const SizedBox(width: 5),
-        Text(danger ? '위험' : '주의', style: const TextStyle(fontSize: 12)),
+        if (pagination case final controls?)
+          IntrinsicWidth(child: controls)
+        else
+          const SizedBox(height: 40),
       ],
-    );
-  }
+    ),
+  );
+}
+
+const _columnHeaderStyle = TextStyle(
+  color: AppColors.floorBtnSelected,
+  fontSize: 13,
+  fontWeight: FontWeight.w700,
+);
+
+class _HistoryHeader extends StatelessWidget {
+  const _HistoryHeader({this.showAction = false});
+
+  final bool showAction;
+
+  @override
+  Widget build(BuildContext context) => ColoredBox(
+    color: AppColors.cardBorder,
+    child: _HistoryColumns(
+      isHeader: true,
+      stage: const Text('단계', style: _columnHeaderStyle),
+      patient: const Text('호실 · 환자', style: _columnHeaderStyle),
+      detail: Text(showAction ? '경보 사유' : '경보 내용', style: _columnHeaderStyle),
+      time: Text(showAction ? '기록 시각' : '발생 시각', style: _columnHeaderStyle),
+      action: showAction
+          ? const Text('조치 / 변경', style: _columnHeaderStyle)
+          : null,
+    ),
+  );
+}
+
+class _HistoryLine extends StatelessWidget {
+  const _HistoryLine({
+    required this.condition,
+    required this.patient,
+    required this.reason,
+    required this.time,
+    this.action,
+  });
+
+  final BedCondition? condition;
+  final String patient;
+  final String reason;
+  final DateTime? time;
+  final String? action;
+
+  @override
+  Widget build(BuildContext context) => AlertSeveritySurface(
+    condition: condition,
+    child: DecoratedBox(
+      decoration: const BoxDecoration(
+        border: Border(bottom: BorderSide(color: AppColors.cardBorder)),
+      ),
+      child: _HistoryColumns(
+        stage: AlertSeverityLabel(condition),
+        patient: Text(
+          patient,
+          style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
+        ),
+        detail: AlertReasonText(reason.isEmpty ? '—' : reason),
+        time: Text(
+          time == null ? '시각 확인 불가' : _alertTime.format(time!),
+          style: alertTimeStyle,
+        ),
+        action: action == null
+            ? null
+            : Text(
+                action!,
+                style: const TextStyle(
+                  color: AppColors.floorBtnSelected,
+                  fontSize: 14,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+      ),
+    ),
+  );
+}
+
+class _HistoryColumns extends StatelessWidget {
+  const _HistoryColumns({
+    this.isHeader = false,
+    required this.stage,
+    required this.patient,
+    required this.detail,
+    required this.time,
+    this.action,
+  });
+
+  final bool isHeader;
+  final Widget stage;
+  final Widget patient;
+  final Widget detail;
+  final Widget time;
+  final Widget? action;
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, constraints) {
+      if (constraints.maxWidth < 680 ||
+          MediaQuery.textScalerOf(context).scale(14) > 18) {
+        if (isHeader) return const SizedBox.shrink();
+        return Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Wrap(
+                spacing: 8,
+                runSpacing: 4,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  SizedBox(width: 90, child: stage),
+                  patient,
+                ],
+              ),
+              const SizedBox(height: 2),
+              detail,
+              Wrap(spacing: 12, runSpacing: 2, children: [time, ?action]),
+            ],
+          ),
+        );
+      }
+      return Container(
+        constraints: BoxConstraints(minHeight: isHeader ? 35 : 40),
+        padding: const EdgeInsets.fromLTRB(15, 4, 14, 4),
+        child: Row(
+          children: [
+            SizedBox(width: 96, child: stage),
+            Expanded(flex: 3, child: patient),
+            const SizedBox(width: 10),
+            Expanded(flex: 5, child: detail),
+            const SizedBox(width: 12),
+            SizedBox(width: 178, child: time),
+            if (action case final actionCell)
+              SizedBox(width: 142, child: actionCell),
+          ],
+        ),
+      );
+    },
+  );
 }

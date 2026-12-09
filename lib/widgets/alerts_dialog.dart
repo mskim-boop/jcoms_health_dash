@@ -1,11 +1,14 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
+import 'package:intl/intl.dart';
 
 import '../models/bed.dart';
 import '../state/dashboard_controller.dart';
 import '../theme/app_theme.dart';
 import 'alert_history.dart';
+import 'alert_presentation.dart';
 import 'dashboard_bed.dart';
-import 'record_page.dart';
 
 List<DashboardBed> pendingAlertReadings(
   DashboardController controller,
@@ -18,9 +21,34 @@ Future<Bed?> showAlertsDialog(
   BuildContext context,
   DashboardController controller, {
   required bool openPending,
-}) => showRecordDialog<Bed>(
-  context,
-  (_) => _AlertsDialog(controller: controller, openPending: openPending),
+}) => showDialog<Bed>(
+  context: context,
+  builder: (context) {
+    const maxHeight = 840.0;
+    // Keep the header and tabs in place when live updates change the list size.
+    final top = math.max(
+      20.0,
+      (MediaQuery.sizeOf(context).height - maxHeight) / 2,
+    );
+    return Dialog(
+      alignment: Alignment.topCenter,
+      insetPadding: EdgeInsets.fromLTRB(20, top, 20, 20),
+      backgroundColor: AppColors.pageBg,
+      clipBehavior: Clip.antiAlias,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+      child: ConstrainedBox(
+        key: const ValueKey('alerts-dialog-panel'),
+        constraints: const BoxConstraints(maxHeight: maxHeight),
+        child: SizedBox(
+          width: 1100,
+          child: _AlertsDialog(
+            controller: controller,
+            openPending: openPending,
+          ),
+        ),
+      ),
+    );
+  },
 );
 
 enum _AlertTab { pending, history }
@@ -41,6 +69,13 @@ class _AlertsDialogState extends State<_AlertsDialog> {
       : _AlertTab.history;
   bool _saving = false;
   String? _error;
+  final _pendingScroll = ScrollController();
+
+  @override
+  void dispose() {
+    _pendingScroll.dispose();
+    super.dispose();
+  }
 
   Future<void> _act(DashboardBed reading, String action) async {
     if (_saving) return;
@@ -69,108 +104,267 @@ class _AlertsDialogState extends State<_AlertsDialog> {
               DashboardBed(bed, controller.vitalFor(bed), controller.settings),
         ),
       );
+      final showingPending = _tab == _AlertTab.pending;
       final message = _error ?? controller.journalError;
 
-      return Padding(
-        padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            _header(context),
-            const SizedBox(height: 12),
-            SegmentedButton<_AlertTab>(
-              expandedInsets: EdgeInsets.zero,
-              showSelectedIcon: false,
-              segments: [
-                ButtonSegment(
-                  value: _AlertTab.pending,
-                  label: Text('처리할 알림 ${readings.length}'),
-                ),
-                const ButtonSegment(
-                  value: _AlertTab.history,
-                  label: Text('알림 이력'),
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _header(readings.length),
+          if (_saving || message != null)
+            _SaveNotice(saving: _saving, error: message),
+          Flexible(
+            child: IndexedStack(
+              index: _tab.index,
+              children: [
+                showingPending
+                    ? _pendingAlerts(readings)
+                    : const SizedBox.shrink(),
+                AlertHistory(
+                  history: showingPending ? null : controller.alertStatistics,
+                  journal: controller.alertJournal,
                 ),
               ],
-              selected: {_tab},
-              onSelectionChanged: (selection) =>
-                  setState(() => _tab = selection.single),
             ),
-            if (_saving || message != null)
-              _SaveNotice(saving: _saving, error: message),
-            Expanded(
-              child: IndexedStack(
-                index: _tab.index,
-                sizing: StackFit.expand,
-                children: [
-                  _pendingAlerts(readings),
-                  AlertHistory(
-                    history: _tab == _AlertTab.history
-                        ? controller.alertStatistics
-                        : null,
-                    journal: controller.alertJournal,
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
+          ),
+        ],
       );
     },
   );
 
-  Widget _header(BuildContext context) => Container(
-    padding: const EdgeInsets.fromLTRB(18, 8, 8, 8),
-    decoration: BoxDecoration(
-      color: AppColors.sidebarActiveBg,
-      borderRadius: BorderRadius.circular(16),
+  Widget _header(int count) => DecoratedBox(
+    decoration: const BoxDecoration(
+      color: AppColors.cardBg,
+      border: Border(bottom: BorderSide(color: AppColors.cardBorder)),
     ),
-    child: Row(
-      children: [
-        const Icon(Icons.notifications_outlined, color: Colors.white),
-        const SizedBox(width: 10),
-        Expanded(
-          child: Semantics(
-            header: true,
-            child: const Text(
-              '전체 층 알림',
-              style: TextStyle(
-                fontSize: 22,
-                fontWeight: FontWeight.w700,
-                color: Colors.white,
+    child: Padding(
+      padding: const EdgeInsets.fromLTRB(24, 12, 24, 1),
+      child: Column(
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 38,
+                height: 38,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  color: AppColors.pageBg,
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: const Icon(
+                  Icons.notifications_outlined,
+                  color: AppColors.floorBtnSelected,
+                ),
               ),
-            ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Semantics(
+                  header: true,
+                  child: const Text(
+                    '전체 층 알림',
+                    style: TextStyle(fontSize: 24, fontWeight: FontWeight.w800),
+                  ),
+                ),
+              ),
+              IconButton(
+                tooltip: '닫기',
+                onPressed: () => Navigator.pop(context),
+                icon: const Icon(Icons.close_rounded),
+              ),
+            ],
           ),
-        ),
-        IconButton(
-          tooltip: '닫기',
-          color: Colors.white,
-          onPressed: () => Navigator.pop(context),
-          icon: const Icon(Icons.close_rounded),
-        ),
-      ],
+          const SizedBox(height: 6),
+          Row(
+            children: [
+              _tabButton(
+                _AlertTab.pending,
+                '처리할 알림 $count',
+                Icons.assignment_late_outlined,
+              ),
+              const SizedBox(width: 8),
+              _tabButton(_AlertTab.history, '알림 이력', Icons.history_rounded),
+            ],
+          ),
+        ],
+      ),
     ),
   );
 
-  Widget _pendingAlerts(List<DashboardBed> readings) {
-    if (readings.isEmpty) {
-      return const Center(child: RecordEmpty(message: '확인할 알림이 없습니다.'));
-    }
-    return ListView.separated(
-      key: const ValueKey('alert-pending-list'),
-      padding: const EdgeInsets.symmetric(vertical: 12),
-      itemCount: readings.length,
-      separatorBuilder: (_, _) => const SizedBox(height: 8),
-      itemBuilder: (context, index) {
-        final reading = readings[index];
-        return _PendingAlertCard(
-          reading: reading,
-          disposition: widget.controller.disposition(reading.bed),
-          onAction: _saving ? null : (action) => _act(reading, action),
-          onLocate: () => Navigator.pop(context, reading.bed),
-        );
-      },
+  Widget _tabButton(_AlertTab tab, String label, IconData icon) {
+    final selected = _tab == tab;
+    final foreground = selected
+        ? AppColors.floorBtnSelected
+        : AppColors.textPrimary;
+    return Expanded(
+      child: Semantics(
+        selected: selected,
+        child: DecoratedBox(
+          position: DecorationPosition.foreground,
+          decoration: BoxDecoration(
+            border: Border(
+              bottom: BorderSide(
+                color: selected ? foreground : Colors.transparent,
+                width: 3,
+              ),
+            ),
+          ),
+          child: TextButton.icon(
+            onPressed: () => setState(() => _tab = tab),
+            style: TextButton.styleFrom(
+              minimumSize: const Size(0, 48),
+              foregroundColor: foreground,
+              backgroundColor: selected ? AppColors.pageBg : null,
+              shape: const RoundedRectangleBorder(
+                borderRadius: BorderRadius.vertical(top: Radius.circular(10)),
+              ),
+              textStyle: TextStyle(
+                fontFamily: 'NotoSansKR',
+                fontSize: 15,
+                fontWeight: selected ? FontWeight.w800 : FontWeight.w500,
+              ),
+            ),
+            icon: Icon(icon, size: 19),
+            label: Text(label),
+          ),
+        ),
+      ),
     );
   }
+
+  Widget _pendingAlerts(List<DashboardBed> readings) {
+    if (readings.isEmpty) return const _PendingEmpty();
+    final times = _pendingTimes(widget.controller, readings);
+    readings.sort((a, b) {
+      final byStage = a.status.index.compareTo(b.status.index);
+      if (byStage != 0) return byStage;
+      final aTime = times[a.bed.label]?.time;
+      final bTime = times[b.bed.label]?.time;
+      if (aTime != null && bTime != null) {
+        final byTime = aTime.compareTo(bTime);
+        if (byTime != 0) return byTime;
+      } else if (aTime != bTime) {
+        return aTime == null ? 1 : -1;
+      }
+      final byRoom = a.bed.room.compareTo(b.bed.room);
+      return byRoom != 0 ? byRoom : a.bed.bedNo.compareTo(b.bed.bedNo);
+    });
+
+    return Scrollbar(
+      controller: _pendingScroll,
+      child: ListView.separated(
+        controller: _pendingScroll,
+        key: const ValueKey('alert-pending-list'),
+        shrinkWrap: true,
+        padding: const EdgeInsets.fromLTRB(24, 15, 24, 18),
+        itemCount: readings.length,
+        separatorBuilder: (_, _) => const SizedBox(height: 8),
+        itemBuilder: (context, index) {
+          final reading = readings[index];
+          return _PendingAlertCard(
+            key: ValueKey(widget.controller.alertKey(reading.bed)),
+            reading: reading,
+            time: times[reading.bed.label],
+            disposition: widget.controller.disposition(reading.bed),
+            onAction: _saving ? null : (action) => _act(reading, action),
+            onLocate: () => Navigator.pop(context, reading.bed),
+          );
+        },
+      ),
+    );
+  }
+}
+
+typedef _PendingTime = ({DateTime time, String label});
+
+Map<String, _PendingTime> _pendingTimes(
+  DashboardController controller,
+  List<DashboardBed> readings,
+) {
+  // The journal stores signal transitions per patient assignment. Using the
+  // transition keeps the time steady when a newer reading has the same signal.
+  final awaiting = {
+    for (final reading in readings) controller.alertKey(reading.bed): reading,
+  };
+  final times = <String, _PendingTime>{};
+  for (final entry in controller.alertJournal.reversed) {
+    final key = entry['key'];
+    final reading = awaiting[key];
+    if (reading == null) continue;
+    if (controller.disposition(reading.bed) == '재확인') {
+      if (entry['action'] != '재확인') continue;
+      if (alertLocalTime(entry['time']) case final DateTime time) {
+        times[reading.bed.label] = (time: time, label: '재확인');
+      }
+    } else {
+      if (!entry.containsKey('signal')) continue;
+      if (entry['signal'] == controller.signal(reading)) {
+        final measuredAt = alertLocalTime(entry['recordedAt']);
+        final seenAt = measuredAt ?? alertLocalTime(entry['time']);
+        if (seenAt != null) {
+          times[reading.bed.label] = (
+            time: seenAt,
+            label: measuredAt == null ? '감지' : '경보 측정',
+          );
+        }
+      }
+    }
+    awaiting.remove(key);
+    if (awaiting.isEmpty) break;
+  }
+  for (final reading in readings) {
+    if (reading.row?.recordedAt case final DateTime date) {
+      times.putIfAbsent(
+        reading.bed.label,
+        () => (time: date.toLocal(), label: '측정'),
+      );
+    }
+  }
+  return times;
+}
+
+final _pendingTimeFormat = DateFormat('MM.dd HH:mm');
+
+class _PendingEmpty extends StatelessWidget {
+  const _PendingEmpty();
+
+  @override
+  Widget build(BuildContext context) => const SizedBox(
+    width: double.infinity,
+    child: Padding(
+      padding: EdgeInsets.symmetric(horizontal: 24, vertical: 26),
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: AppColors.cardBg,
+          borderRadius: BorderRadius.all(Radius.circular(12)),
+          border: Border.fromBorderSide(
+            BorderSide(color: AppColors.cardBorder),
+          ),
+        ),
+        child: Padding(
+          padding: EdgeInsets.symmetric(horizontal: 12, vertical: 18),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                Icons.check_circle_outline_rounded,
+                color: AppColors.statusGreen,
+                size: 30,
+              ),
+              SizedBox(height: 6),
+              Text(
+                '확인할 알림이 없습니다.',
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
+              ),
+              SizedBox(height: 3),
+              Text('새 알림이 들어오면 이곳에 표시됩니다.', textAlign: TextAlign.center),
+            ],
+          ),
+        ),
+      ),
+    ),
+  );
 }
 
 class _SaveNotice extends StatelessWidget {
@@ -185,7 +379,7 @@ class _SaveNotice extends StatelessWidget {
         ? AppColors.textPrimary
         : Theme.of(context).colorScheme.error;
     return Padding(
-      padding: const EdgeInsets.only(top: 8),
+      padding: const EdgeInsets.fromLTRB(24, 10, 24, 0),
       child: Semantics(
         liveRegion: true,
         child: Row(
@@ -213,105 +407,191 @@ class _SaveNotice extends StatelessWidget {
 
 class _PendingAlertCard extends StatelessWidget {
   const _PendingAlertCard({
+    super.key,
     required this.reading,
+    required this.time,
     required this.disposition,
     required this.onAction,
     required this.onLocate,
   });
 
   final DashboardBed reading;
+  final _PendingTime? time;
   final String? disposition;
   final ValueChanged<String>? onAction;
   final VoidCallback onLocate;
 
   @override
   Widget build(BuildContext context) {
-    final status = reading.status;
     final reasons = reading.reasons.join(' · ');
-    final detail = Column(
+    final info = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Wrap(
-          spacing: 8,
-          runSpacing: 4,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: [
-            DecoratedBox(
-              decoration: BoxDecoration(
-                color: status.tint,
-                borderRadius: BorderRadius.circular(6),
-              ),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-                child: Text(
-                  status.label,
-                  style: TextStyle(
-                    color: status.color,
+        Text(
+          '${reading.bed.label}호 · ${reading.bed.name}',
+          style: const TextStyle(
+            fontSize: 20,
+            fontWeight: FontWeight.w800,
+            height: 1.2,
+          ),
+        ),
+        const SizedBox(height: 4),
+        AlertReasonText(
+          reasons.isEmpty ? '현재 측정 경보 없음' : reasons,
+          fontSize: 17,
+        ),
+        if (time != null || disposition != null) ...[
+          const SizedBox(height: 5),
+          Wrap(
+            spacing: 12,
+            runSpacing: 3,
+            children: [
+              if (time case final stamp?)
+                Text(
+                  '${stamp.label} ${_pendingTimeFormat.format(stamp.time)}',
+                  style: alertTimeStyle,
+                ),
+              if (disposition case final value?)
+                Text(
+                  '상태 · $value',
+                  style: const TextStyle(
+                    color: AppColors.floorBtnSelected,
                     fontWeight: FontWeight.w700,
                   ),
                 ),
-              ),
-            ),
-            Text(
-              '${reading.bed.label}호 · ${reading.bed.name}',
-              style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
-            ),
-          ],
-        ),
-        if (reasons.isNotEmpty) ...[const SizedBox(height: 4), Text(reasons)],
-        if (disposition case final String value) ...[
-          const SizedBox(height: 4),
-          Text(
-            value,
-            style: const TextStyle(
-              color: AppColors.floorBtnSelected,
-              fontWeight: FontWeight.w700,
-            ),
+            ],
           ),
         ],
       ],
     );
-    final actions = Wrap(
-      spacing: 8,
-      runSpacing: 4,
-      crossAxisAlignment: WrapCrossAlignment.center,
-      children: [
-        TextButton.icon(
-          key: ValueKey('priority-${reading.bed.label}'),
-          onPressed: onLocate,
-          icon: const Icon(Icons.my_location_outlined, size: 16),
-          label: const Text('침상 보기'),
-        ),
-        for (final action in ['조치완료', '지속관찰', '30분 후 다시 확인'])
-          OutlinedButton(
-            onPressed: onAction == null ? null : () => onAction!(action),
-            child: Text(action),
-          ),
-      ],
+    final actions = _PendingActions(
+      bedLabel: reading.bed.label,
+      onAction: onAction,
+      onLocate: onLocate,
     );
-    return RecordCard(
-      child: LayoutBuilder(
-        builder: (context, constraints) {
-          if (constraints.maxWidth < 840) {
-            return Column(
+    return AlertSeveritySurface(
+      condition: reading.status,
+      strong: true,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 12, 14, 12),
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final wide =
+                constraints.maxWidth >= 800 &&
+                MediaQuery.textScalerOf(context).scale(14) <= 18;
+            final details = Row(
               crossAxisAlignment: CrossAxisAlignment.start,
-              children: [detail, const SizedBox(height: 4), actions],
-            );
-          }
-          return Row(
-            children: [
-              Expanded(child: detail),
-              const SizedBox(width: 16),
-              ConstrainedBox(
-                constraints: BoxConstraints(
-                  maxWidth: constraints.maxWidth * .60,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.only(top: 1),
+                  child: AlertSeverityLabel(reading.status),
                 ),
-                child: actions,
-              ),
-            ],
-          );
-        },
+                const SizedBox(width: 12),
+                Expanded(child: info),
+              ],
+            );
+            return wide
+                ? Row(
+                    children: [
+                      Expanded(child: details),
+                      const SizedBox(width: 18),
+                      actions,
+                    ],
+                  )
+                : Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [details, const SizedBox(height: 6), actions],
+                  );
+          },
+        ),
       ),
     );
   }
+}
+
+class _PendingActions extends StatelessWidget {
+  const _PendingActions({
+    required this.bedLabel,
+    required this.onAction,
+    required this.onLocate,
+  });
+
+  final String bedLabel;
+  final ValueChanged<String>? onAction;
+  final VoidCallback onLocate;
+  static const _touchSize = Size(48, 48);
+
+  @override
+  Widget build(BuildContext context) => Wrap(
+    spacing: 6,
+    runSpacing: 4,
+    alignment: WrapAlignment.end,
+    crossAxisAlignment: WrapCrossAlignment.center,
+    children: [
+      TextButton.icon(
+        key: ValueKey('priority-$bedLabel'),
+        onPressed: onLocate,
+        icon: const Icon(Icons.my_location_outlined, size: 17),
+        label: const Text('침상 보기'),
+        style: TextButton.styleFrom(
+          minimumSize: _touchSize,
+          visualDensity: VisualDensity.standard,
+          foregroundColor: AppColors.floorBtnSelected,
+        ),
+      ),
+      MenuAnchor(
+        menuChildren: [
+          for (final action in ['지속관찰', '30분 후 다시 확인'])
+            MenuItemButton(
+              style: MenuItemButton.styleFrom(
+                minimumSize: _touchSize,
+                visualDensity: VisualDensity.standard,
+              ),
+              onPressed: onAction == null ? null : () => onAction!(action),
+              child: Text(action),
+            ),
+        ],
+        builder: (context, menu, _) => TextButton(
+          onPressed: onAction == null
+              ? null
+              : () {
+                  if (menu.isOpen) {
+                    menu.close();
+                  } else {
+                    menu.open();
+                  }
+                },
+          style: TextButton.styleFrom(
+            minimumSize: _touchSize,
+            visualDensity: VisualDensity.standard,
+            foregroundColor: AppColors.floorBtnSelected,
+            padding: const EdgeInsets.symmetric(horizontal: 10),
+          ),
+          child: const Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text('추가 조치'),
+              Icon(Icons.expand_more_rounded, size: 18),
+            ],
+          ),
+        ),
+      ),
+      FilledButton.icon(
+        onPressed: onAction == null ? null : () => onAction!('조치완료'),
+        icon: const Icon(Icons.check_rounded, size: 18),
+        label: const Text('조치완료'),
+        style: FilledButton.styleFrom(
+          minimumSize: _touchSize,
+          visualDensity: VisualDensity.standard,
+          backgroundColor: AppColors.floorBtnSelected,
+          foregroundColor: Colors.white,
+          textStyle: const TextStyle(
+            fontFamily: 'NotoSansKR',
+            fontSize: 14,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+      ),
+    ],
+  );
 }
