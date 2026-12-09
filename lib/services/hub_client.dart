@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'app_update.dart';
+import 'hub_access.dart';
 
 /// Installation values of a module on a bed (hub `installations` table).
 class ModuleInstallation {
@@ -443,13 +444,16 @@ const learnGeometryKeys = [
 ];
 
 class HubClient {
-  HubClient(this.baseUrl, {HttpClient? client})
-    : _client =
-          client ??
-          (HttpClient()..connectionTimeout = const Duration(seconds: 2));
+  HubClient(this.baseUrl, {HttpClient? client, String? accessCode})
+    : _access = HubAccess.parse(accessCode),
+      _client =
+          client ?? HubAccess.clientFor(baseUrl, HubAccess.parse(accessCode));
 
   final String baseUrl;
   final HttpClient _client;
+
+  /// Access code for a hub on another PC (https://), null for this PC's hub.
+  final HubAccess? _access;
 
   static final serialPattern = RegExp(r'^HRS-\d{4}-\d{4}$');
 
@@ -530,6 +534,7 @@ class HubClient {
     final request = await _client
         .openUrl(method, Uri.parse('$baseUrl$path'))
         .timeout(const Duration(seconds: 3));
+    _access?.authorize(request);
     if (body != null) {
       // The hub reads exactly Content-Length bytes: send a sized body, not
       // HttpClient's default chunked encoding (which arrives as an empty body).
@@ -625,6 +630,7 @@ class HubClient {
     final request = await _client
         .openUrl('POST', Uri.parse('$baseUrl/api/firmware'))
         .timeout(const Duration(seconds: 3));
+    _access?.authorize(request);
     request.headers
       ..contentType = ContentType.binary
       ..contentLength = bytes.length
@@ -660,9 +666,8 @@ class HubClient {
     final request = await _client
         .openUrl('GET', Uri.parse('$baseUrl/api/dashboard/file'))
         .timeout(const Duration(seconds: 3));
-    final response = await request.close().timeout(
-      const Duration(seconds: 10),
-    );
+    _access?.authorize(request);
+    final response = await request.close().timeout(const Duration(seconds: 10));
     if (response.statusCode != 200) {
       final text = await response.transform(utf8.decoder).join();
       throw StateError('업데이트 파일을 받지 못했습니다 (${response.statusCode}): $text');
@@ -671,9 +676,7 @@ class HubClient {
     final sink = target.openWrite();
     var received = 0;
     try {
-      await for (final chunk in response.timeout(
-        const Duration(seconds: 30),
-      )) {
+      await for (final chunk in response.timeout(const Duration(seconds: 30))) {
         sink.add(chunk);
         received += chunk.length;
         progress?.call(received);

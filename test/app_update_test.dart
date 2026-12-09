@@ -15,6 +15,7 @@ void main() {
     version: 'e6da388',
     sha256: 'ab',
     size: 3,
+    signature: 'c2ln',
   );
 
   test('offers only a different build to an installed dashboard', () {
@@ -27,6 +28,12 @@ void main() {
     expect(updater.localVersion, '921c69f');
     expect(updater.offers(release), isTrue);
     expect(updater.offers(null), isFalse);
+    expect(
+      updater.offers(
+        const DashboardRelease(version: 'e6da388', sha256: 'ab', size: 3),
+      ),
+      isFalse, // unsigned: never offered
+    );
     expect(
       updater.offers(
         const DashboardRelease(version: '921c69f', sha256: 'ab', size: 3),
@@ -61,11 +68,12 @@ void main() {
         'size': 3,
         'uploaded': '2026-12-09 18:00:00',
         'note': '',
+        'signature': 'c2ln',
       };
       final got = (await hub.dashboardRelease())!;
       expect(
-        (got.version, got.size, got.uploaded, got.note),
-        ('e6da388', 3, '2026-12-09 18:00:00', null),
+        (got.version, got.size, got.uploaded, got.note, got.signature),
+        ('e6da388', 3, '2026-12-09 18:00:00', null, 'c2ln'),
       );
 
       final target = File('${dir.path}\\sub\\dashboard.zip');

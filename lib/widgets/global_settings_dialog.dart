@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../models/monitor_settings.dart';
+import '../services/hub_access.dart';
 import '../state/dashboard_controller.dart';
 import '../theme/app_theme.dart';
 import 'module_hub_address_dialog.dart';
@@ -150,6 +151,10 @@ class _GlobalSettingsState extends State<_GlobalSettings>
   late final _hub = TextEditingController(
     text: widget.controller.settings.hubUrl ?? MonitorSettings.defaultHubUrl,
   );
+  late final _hubCode = TextEditingController(
+    text: widget.controller.settings.hubAccessCode ?? '',
+  );
+  bool _showCode = false;
   late final _hospital = TextEditingController(
     text: widget.controller.settings.hospitalName,
   );
@@ -158,6 +163,7 @@ class _GlobalSettingsState extends State<_GlobalSettings>
   void dispose() {
     _tabs.dispose();
     _hub.dispose();
+    _hubCode.dispose();
     _hospital.dispose();
     super.dispose();
   }
@@ -192,7 +198,17 @@ class _GlobalSettingsState extends State<_GlobalSettings>
     if (_live && !MonitorSettings.isValidHubUrl(hub)) {
       _tabs.animateTo(0);
       setState(
-        () => _error = '대시보드 허브 URL을 http://127.0.0.1:8770 형식으로 입력해 주세요.',
+        () => _error =
+            '대시보드 허브 URL을 http://127.0.0.1:8770 또는 https://192.168.0.10:8770 형식으로 입력해 주세요.',
+      );
+      return;
+    }
+    final code = _hubCode.text.trim();
+    if (_live && hub.startsWith('https://') && !HubAccess.isValidCode(code)) {
+      _tabs.animateTo(0);
+      setState(
+        () => _error =
+            '다른 PC의 허브에는 허브 접속 코드가 필요합니다. 허브 PC의 data\api-tls\dashboard-access-code.txt 에 있는 한 줄을 붙여 넣어 주세요.',
       );
       return;
     }
@@ -220,6 +236,7 @@ class _GlobalSettingsState extends State<_GlobalSettings>
           breath: breath,
           floorOverrides: overrides,
           hubUrl: _live ? hub : null,
+          hubAccessCode: _live && hub.startsWith('https://') ? code : null,
           hospitalName: hospital,
           layoutPresets: widget.controller.settings.layoutPresets,
         ),
@@ -447,6 +464,25 @@ class _GlobalSettingsState extends State<_GlobalSettings>
             ),
             onChanged: (_) => _change(() {}),
           ),
+        if (_live && _hub.text.trim().startsWith('https://')) ...[
+          const SizedBox(height: 10),
+          TextField(
+            key: const Key('hub-access-code'),
+            controller: _hubCode,
+            obscureText: !_showCode,
+            decoration: InputDecoration(
+              labelText: '허브 접속 코드',
+              helperText:
+                  '허브 PC의 data\api-tls\dashboard-access-code.txt 에 있는 한 줄',
+              suffixIcon: IconButton(
+                tooltip: _showCode ? '코드 숨기기' : '코드 보기',
+                icon: Icon(_showCode ? Icons.visibility_off : Icons.visibility),
+                onPressed: () => setState(() => _showCode = !_showCode),
+              ),
+            ),
+            onChanged: (_) => _change(() {}),
+          ),
+        ],
       ],
     ),
   );

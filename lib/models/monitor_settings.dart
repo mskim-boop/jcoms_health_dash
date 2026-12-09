@@ -1,3 +1,4 @@
+import '../services/hub_access.dart';
 import 'vital_level.dart';
 
 /// Four boundaries partition every reading, including fractional values.
@@ -110,9 +111,13 @@ class MonitorSettings {
     this.breath = VitalRange.breathDefault,
     Map<int, RoomLayout> floorOverrides = const {},
     this.hubUrl,
+    String? hubAccessCode,
     String hospitalName = defaultHospitalName,
     List<LayoutPreset> layoutPresets = const [],
-  }) : hospitalName = hospitalName.trim(),
+  }) : hubAccessCode = (hubAccessCode?.trim().isEmpty ?? true)
+           ? null
+           : hubAccessCode!.trim(),
+       hospitalName = hospitalName.trim(),
        layoutPresets = List.unmodifiable(layoutPresets),
        floorOverrides = Map.unmodifiable({
          for (final floor in floorOverrides.entries)
@@ -122,7 +127,16 @@ class MonitorSettings {
            }),
        }) {
     if (hubUrl != null && !isValidHubUrl(hubUrl!)) {
-      throw const FormatException('허브 주소는 http://호스트:포트 형식이어야 합니다.');
+      throw const FormatException(
+        '허브 주소는 http://호스트:포트 또는 https://호스트:포트 형식이어야 합니다.',
+      );
+    }
+    if (hubUrl != null &&
+        hubUrl!.startsWith('https://') &&
+        !HubAccess.isValidCode(this.hubAccessCode ?? '')) {
+      throw const FormatException(
+        '다른 PC의 허브(https://)에는 허브 PC의 허브 접속 코드가 필요합니다.',
+      );
     }
     if (this.hospitalName.isEmpty ||
         this.hospitalName.length > maxHospitalName) {
@@ -162,6 +176,10 @@ class MonitorSettings {
 
   static const defaultHubUrl = 'http://127.0.0.1:8770';
 
+  /// `<token>.<certificate fingerprint>` of a hub on another PC (https://);
+  /// see [HubAccess]. Null for the hub on this PC.
+  final String? hubAccessCode;
+
   /// Name shown in the dashboard header.
   final String hospitalName;
 
@@ -176,7 +194,7 @@ class MonitorSettings {
   static bool isValidHubUrl(String value) {
     final uri = Uri.tryParse(value);
     return uri != null &&
-        uri.scheme == 'http' &&
+        (uri.scheme == 'http' || uri.scheme == 'https') &&
         uri.host.isNotEmpty &&
         uri.path.replaceAll('/', '').isEmpty;
   }
@@ -189,6 +207,7 @@ class MonitorSettings {
     breath: breath,
     floorOverrides: floorOverrides ?? this.floorOverrides,
     hubUrl: hubUrl,
+    hubAccessCode: hubAccessCode,
     hospitalName: hospitalName,
     layoutPresets: layoutPresets ?? this.layoutPresets,
   );
@@ -201,6 +220,7 @@ class MonitorSettings {
       for (final floor in floorOverrides.entries) '${floor.key}': floor.value,
     },
     if (hubUrl != null) 'hub': hubUrl,
+    if (hubAccessCode != null) 'hubCode': hubAccessCode,
     'hospital': hospitalName,
     if (layoutPresets.isNotEmpty)
       'presets': [for (final p in layoutPresets) p.toJson()],
@@ -221,6 +241,7 @@ class MonitorSettings {
           },
       },
       hubUrl: json['hub'] as String?,
+      hubAccessCode: json['hubCode'] as String?,
       hospitalName: json['hospital'] as String? ?? defaultHospitalName,
       layoutPresets: [
         for (final p in (json['presets'] as List<dynamic>? ?? const []))
