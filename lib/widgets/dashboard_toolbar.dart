@@ -12,11 +12,13 @@ class DashboardToolbar extends StatelessWidget {
   const DashboardToolbar({
     super.key,
     required this.onAlerts,
+    this.pendingAlertCount = 0,
     required this.onSettings,
     required this.onFirmwareUpdate,
   });
 
   final VoidCallback onAlerts;
+  final int pendingAlertCount;
   final VoidCallback onSettings;
   final VoidCallback onFirmwareUpdate;
 
@@ -64,7 +66,16 @@ class DashboardToolbar extends StatelessWidget {
                     ),
                   ),
                   icon: const Icon(Icons.notifications_outlined, size: 20),
-                  label: const Text('최근 알림'),
+                  label: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Text('알림'),
+                      if (pendingAlertCount > 0) ...[
+                        const SizedBox(width: 6),
+                        Badge.count(count: pendingAlertCount),
+                      ],
+                    ],
+                  ),
                 ),
                 if (compact)
                   IconButton.outlined(

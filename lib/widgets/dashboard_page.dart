@@ -7,7 +7,7 @@ import '../models/bed.dart';
 import '../models/vital_level.dart';
 import '../state/dashboard_controller.dart';
 import '../theme/app_theme.dart';
-import 'alert_side_panel.dart';
+import 'alerts_dialog.dart';
 import 'dashboard_bed.dart';
 import 'dashboard_toolbar.dart';
 import 'firmware_rollout_dialog.dart';
@@ -36,7 +36,6 @@ class DashboardPage extends StatefulWidget {
 class _DashboardPageState extends State<DashboardPage> {
   final _locatedCard = GlobalKey();
   String? _locatedBed;
-  AlertPanelTab? _alertTab;
   int _floor = 0;
   int _page = 0;
   BedCondition? _statusFilter;
@@ -100,7 +99,6 @@ class _DashboardPageState extends State<DashboardPage> {
   void _locateBed(Bed bed) {
     final controller = context.read<DashboardController>();
     setState(() {
-      _alertTab = null;
       _floor = bed.floor;
       _statusFilter = null;
       final pages = _bedPages(_floorBeds(controller));
@@ -120,7 +118,17 @@ class _DashboardPageState extends State<DashboardPage> {
     });
   }
 
-  void _showAlerts(AlertPanelTab tab) => setState(() => _alertTab = tab);
+  Future<void> _showAlerts(
+    DashboardController controller, {
+    required bool openPending,
+  }) async {
+    final bed = await showAlertsDialog(
+      context,
+      controller,
+      openPending: openPending,
+    );
+    if (mounted && bed != null) _locateBed(bed);
+  }
 
   void _openStatistics(DashboardController controller, Bed patient) {
     showRecordDialog(
@@ -133,92 +141,9 @@ class _DashboardPageState extends State<DashboardPage> {
   }
 
   @override
-  Widget build(BuildContext context) => LayoutBuilder(
-    builder: (context, constraints) {
-      final c = context.watch<DashboardController>();
-      final alerts =
-          [
-              for (final b in c.allBeds)
-                DashboardBed(b, c.vitalFor(b), c.settings),
-            ].where(c.visibleAlert).toList()
-            ..sort((a, b) => a.status.index.compareTo(b.status.index));
-      DashboardBed? featured = alerts.firstOrNull;
-      if (featured != null) {
-        final candidates = {
-          for (final r in alerts.where((r) => r.status == featured!.status))
-            c.alertKey(r.bed): r,
-        };
-        for (final entry in c.alertJournal.reversed) {
-          final r = candidates[entry['key']];
-          if (r != null &&
-              (entry.containsKey('signal') || entry['action'] == '재확인')) {
-            featured = r;
-            break;
-          }
-        }
-      }
-      final wide = constraints.maxWidth >= 1250;
-      final tab = _alertTab;
-      final panel = tab == null
-          ? null
-          : AlertSidePanel(
-              controller: c,
-              readings: alerts,
-              tab: tab,
-              onTabChanged: _showAlerts,
-              onClose: () => setState(() => _alertTab = null),
-              onLocate: _locateBed,
-            );
-      return Stack(
-        children: [
-          Row(
-            children: [
-              Expanded(
-                child: LayoutBuilder(
-                  builder: (ctx, box) => _buildDashboard(ctx, box, featured),
-                ),
-              ),
-              if (panel != null && wide)
-                SizedBox(width: 360, child: panel)
-              else if (panel == null)
-                Align(
-                  alignment: Alignment.centerRight,
-                  child: Material(
-                    color: Colors.white,
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        IconButton(
-                          tooltip: '알림창 열기',
-                          onPressed: () => _showAlerts(AlertPanelTab.pending),
-                          icon: const Icon(Icons.notifications_outlined),
-                        ),
-                        const Text('알림'),
-                        Text('${alerts.length}'),
-                      ],
-                    ),
-                  ),
-                ),
-            ],
-          ),
-          if (panel != null && !wide)
-            Positioned(
-              top: 0,
-              bottom: 0,
-              right: 0,
-              width: constraints.maxWidth.clamp(0, 360).toDouble(),
-              child: panel,
-            ),
-        ],
-      );
-    },
-  );
+  Widget build(BuildContext context) => LayoutBuilder(builder: _buildDashboard);
 
-  Widget _buildDashboard(
-    BuildContext context,
-    BoxConstraints constraints,
-    DashboardBed? featured,
-  ) {
+  Widget _buildDashboard(BuildContext context, BoxConstraints constraints) {
     final width = constraints.maxWidth - 2 * _dashboardInset;
     final compactHeader = width < 1000 || constraints.maxHeight < 840;
     final controller = context.watch<DashboardController>();
@@ -228,6 +153,22 @@ class _DashboardPageState extends State<DashboardPage> {
               DashboardBed(bed, controller.vitalFor(bed), controller.settings),
         )
         .toList();
+    final alerts = pendingAlertReadings(controller, all);
+    DashboardBed? featured = alerts.firstOrNull;
+    if (featured != null) {
+      final candidates = {
+        for (final r in alerts.where((r) => r.status == featured!.status))
+          controller.alertKey(r.bed): r,
+      };
+      for (final entry in controller.alertJournal.reversed) {
+        final r = candidates[entry['key']];
+        if (r != null &&
+            (entry.containsKey('signal') || entry['action'] == '재확인')) {
+          featured = r;
+          break;
+        }
+      }
+    }
     final beds = _floor == 0
         ? all
         : all.where((item) => item.bed.floor == _floor).toList();
@@ -259,7 +200,9 @@ class _DashboardPageState extends State<DashboardPage> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 DashboardToolbar(
-                  onAlerts: () => _showAlerts(AlertPanelTab.history),
+                  pendingAlertCount: alerts.length,
+                  onAlerts: () =>
+                      _showAlerts(controller, openPending: alerts.isNotEmpty),
                   onSettings: () => showGlobalSettings(context, controller),
                   onFirmwareUpdate: () =>
                       showFirmwareRolloutDialog(context, controller),
@@ -267,7 +210,7 @@ class _DashboardPageState extends State<DashboardPage> {
                 SizedBox(height: compactHeader ? 7 : 14),
                 _DashboardHeader(
                   alert: featured,
-                  onAlert: () => _showAlerts(AlertPanelTab.pending),
+                  onAlert: () => _showAlerts(controller, openPending: true),
                   compact: compactHeader,
                   scope: _floor == 0 ? '전체 층' : '$_floor층',
                   patients: patients,
