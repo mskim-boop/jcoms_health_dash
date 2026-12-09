@@ -1,13 +1,17 @@
-"""Build the Windows dashboard and put it on the MedicalRadar hub, so every dashboard PC can update itself.
+"""Build the Windows dashboard and publish it, so every dashboard PC can update itself.
 
-    python tool/publish_update.py                       build, zip, upload to http://192.168.0.10:8770
-    python tool/publish_update.py --note "알림 창 개선"   with a note the dashboards show
+    python tool/publish_update.py --note "알림 창 개선"   build, zip, publish as a GitHub release
+    python tool/publish_update.py --hub http://192.168.0.10:8770   upload straight to a hub on this LAN
     python tool/publish_update.py --zip-only            build and zip only (for a first install by hand)
+
+By default the zip goes to a GitHub release (tag dashboard-<commit>) of this public repository; the
+hub PC fetches the latest release within about 5 minutes (server/dashboard_feed.py in MedicalRadar),
+so this PC may be anywhere with internet. Needs the gh CLI, signed in with push rights.
 
 The zip (build/update/dashboard-<commit>.zip) holds the Release folder, the Visual C++ runtime DLLs
 and version.txt with the commit. Dashboards compare that with their own version.txt and offer
 "새 버전 업데이트"; the hub keeps the newest three builds (server/dashboard_store.py in MedicalRadar).
-This PC must be in the hub's --api-allow list.
+With --hub, this PC must be in that hub's --api-allow list.
 """
 
 import argparse
@@ -23,6 +27,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 RELEASE = ROOT / "build" / "windows" / "x64" / "runner" / "Release"
+REPO = "mskim-boop/jcoms_health_dash"
 RUNTIME = ["msvcp140.dll", "vcruntime140.dll", "vcruntime140_1.dll"]
 # changed by every local build or pub get; not part of what is shipped
 NOISE = ("pubspec.lock", "windows/flutter/", "analysis_options.yaml")
@@ -86,9 +91,23 @@ def upload(hub, path, note):
         sys.exit(f"hub not reachable at {hub}: {error.reason}")
 
 
+def publish_github(path, name, note):
+    if name.endswith("-dirty"):
+        sys.exit("a GitHub release must be a commit: commit first (or use --hub / --zip-only)")
+    tag = f"dashboard-{name}"
+    head = git("rev-parse", "HEAD")
+    notes = note or "대시보드 업데이트"
+    run = subprocess.run(["gh", "release", "create", tag, str(path), "--repo", REPO, "--target", head,
+                          "--title", f"대시보드 {name}", "--notes", notes, "--latest"],
+                         cwd=ROOT, capture_output=True, text=True)
+    if run.returncode:
+        sys.exit(f"gh release create failed: {run.stderr.strip()}")
+    return run.stdout.strip()
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--hub", default="http://192.168.0.10:8770")
+    ap.add_argument("--hub", help="upload straight to this hub (e.g. http://192.168.0.10:8770) instead of GitHub")
     ap.add_argument("--note", default="", help="shown in the dashboards' update dialog")
     ap.add_argument("--skip-build", action="store_true", help="zip the existing Release folder")
     ap.add_argument("--zip-only", action="store_true", help="do not upload")
@@ -99,8 +118,13 @@ def main():
         build()
     path = make_zip(name)
     print(f"{path}  ({path.stat().st_size / 2**20:.1f} MB, version {name})")
-    if not args.zip_only:
+    if args.zip_only:
+        return
+    if args.hub:
         print(upload(args.hub, path, args.note))
+    else:
+        print(publish_github(path, name, args.note))
+        print("the hub takes it within about 5 minutes; dashboards show [새 버전 업데이트] within 10 more")
 
 
 if __name__ == "__main__":
