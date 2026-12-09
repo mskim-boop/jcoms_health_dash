@@ -159,9 +159,11 @@ class RecordFilters extends StatelessWidget {
                   color: AppColors.textSecondary,
                 ),
                 const SizedBox(width: 8),
-                Text(
-                  start == end ? start : '$start ~ $end',
-                  style: const TextStyle(fontSize: 13),
+                Flexible(
+                  child: Text(
+                    start == end ? start : '$start ~ $end',
+                    style: const TextStyle(fontSize: 13),
+                  ),
                 ),
               ],
             ),

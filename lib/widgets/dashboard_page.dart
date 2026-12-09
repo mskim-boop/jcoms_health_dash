@@ -7,10 +7,9 @@ import '../models/bed.dart';
 import '../models/vital_level.dart';
 import '../state/dashboard_controller.dart';
 import '../theme/app_theme.dart';
-import 'alerts_page.dart';
+import 'alert_side_panel.dart';
 import 'dashboard_bed.dart';
 import 'dashboard_toolbar.dart';
-import 'alert_side_panel.dart';
 import 'firmware_rollout_dialog.dart';
 import 'global_settings_dialog.dart';
 import 'record_page.dart';
@@ -37,7 +36,7 @@ class DashboardPage extends StatefulWidget {
 class _DashboardPageState extends State<DashboardPage> {
   final _locatedCard = GlobalKey();
   String? _locatedBed;
-  bool _panelOpen = false;
+  AlertPanelTab? _alertTab;
   int _floor = 0;
   int _page = 0;
   BedCondition? _statusFilter;
@@ -101,7 +100,7 @@ class _DashboardPageState extends State<DashboardPage> {
   void _locateBed(Bed bed) {
     final controller = context.read<DashboardController>();
     setState(() {
-      _panelOpen = false;
+      _alertTab = null;
       _floor = bed.floor;
       _statusFilter = null;
       final pages = _bedPages(_floorBeds(controller));
@@ -121,12 +120,7 @@ class _DashboardPageState extends State<DashboardPage> {
     });
   }
 
-  void _openAlerts(DashboardController controller) {
-    showRecordDialog(
-      context,
-      (_) => AlertsPage(history: controller.alertStatistics),
-    );
-  }
+  void _showAlerts(AlertPanelTab tab) => setState(() => _alertTab = tab);
 
   void _openStatistics(DashboardController controller, Bed patient) {
     showRecordDialog(
@@ -164,12 +158,17 @@ class _DashboardPageState extends State<DashboardPage> {
         }
       }
       final wide = constraints.maxWidth >= 1250;
-      final panel = AlertSidePanel(
-        controller: c,
-        readings: alerts,
-        onClose: () => setState(() => _panelOpen = false),
-        onLocate: _locateBed,
-      );
+      final tab = _alertTab;
+      final panel = tab == null
+          ? null
+          : AlertSidePanel(
+              controller: c,
+              readings: alerts,
+              tab: tab,
+              onTabChanged: _showAlerts,
+              onClose: () => setState(() => _alertTab = null),
+              onLocate: _locateBed,
+            );
       return Stack(
         children: [
           Row(
@@ -179,9 +178,9 @@ class _DashboardPageState extends State<DashboardPage> {
                   builder: (ctx, box) => _buildDashboard(ctx, box, featured),
                 ),
               ),
-              if (_panelOpen && wide)
+              if (panel != null && wide)
                 SizedBox(width: 360, child: panel)
-              else
+              else if (panel == null)
                 Align(
                   alignment: Alignment.centerRight,
                   child: Material(
@@ -191,7 +190,7 @@ class _DashboardPageState extends State<DashboardPage> {
                       children: [
                         IconButton(
                           tooltip: '알림창 열기',
-                          onPressed: () => setState(() => _panelOpen = true),
+                          onPressed: () => _showAlerts(AlertPanelTab.pending),
                           icon: const Icon(Icons.notifications_outlined),
                         ),
                         const Text('알림'),
@@ -202,7 +201,7 @@ class _DashboardPageState extends State<DashboardPage> {
                 ),
             ],
           ),
-          if (_panelOpen && !wide)
+          if (panel != null && !wide)
             Positioned(
               top: 0,
               bottom: 0,
@@ -260,7 +259,7 @@ class _DashboardPageState extends State<DashboardPage> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 DashboardToolbar(
-                  onAlerts: () => _openAlerts(controller),
+                  onAlerts: () => _showAlerts(AlertPanelTab.history),
                   onSettings: () => showGlobalSettings(context, controller),
                   onFirmwareUpdate: () =>
                       showFirmwareRolloutDialog(context, controller),
@@ -268,7 +267,7 @@ class _DashboardPageState extends State<DashboardPage> {
                 SizedBox(height: compactHeader ? 7 : 14),
                 _DashboardHeader(
                   alert: featured,
-                  onAlert: () => setState(() => _panelOpen = true),
+                  onAlert: () => _showAlerts(AlertPanelTab.pending),
                   compact: compactHeader,
                   scope: _floor == 0 ? '전체 층' : '$_floor층',
                   patients: patients,

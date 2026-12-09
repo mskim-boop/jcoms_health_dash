@@ -12,6 +12,7 @@ import 'package:rhc_monitor/services/assignment_store.dart';
 import 'package:rhc_monitor/services/patient_repository.dart';
 import 'package:rhc_monitor/services/vital_data_service.dart';
 import 'package:rhc_monitor/state/dashboard_controller.dart';
+import 'package:rhc_monitor/widgets/alert_side_panel.dart';
 
 void main() {
   testWidgets(
@@ -31,15 +32,19 @@ void main() {
         expect(find.text(title), findsNothing);
       }
       await _tap(tester, find.text('최근 알림'));
+      final alertsPanel = find.byType(AlertSidePanel);
+      expect(alertsPanel, findsOneWidget);
+      expect(find.byType(Dialog), findsNothing);
       expect(find.text('알림 이력'), findsOneWidget);
       expect(
         find.descendant(
-          of: find.byType(Dialog),
-          matching: find.text('55.00 bpm'),
+          of: alertsPanel,
+          matching: find.text('심박동 · 55.00 bpm'),
         ),
         findsOneWidget,
       );
-      await _tap(tester, find.byTooltip('닫기'));
+      await _tap(tester, find.byTooltip('알림창 숨기기'));
+      expect(alertsPanel, findsNothing);
       expect(find.text('12뷰'), findsNothing);
 
       await _tap(tester, find.text('예시 환자 가'));
@@ -71,6 +76,112 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     },
   );
+
+  testWidgets('Alert history keeps period, severity, floor and 12-item pages', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(1440, 920));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(
+      RhcMonitorApp(
+        createController: () => DashboardController(
+          patientRepository: _PatientFixture(),
+          vitalDataService: _HistoryVitals(),
+          assignmentStore: _MemoryStore(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await _tap(tester, find.text('최근 알림'));
+
+    final history = find.byKey(const ValueKey('alert-measurement-history'));
+    Finder inHistory(String text) =>
+        find.descendant(of: history, matching: find.text(text));
+    Finder pageButton(String tooltip) =>
+        find.descendant(of: history, matching: find.byTooltip(tooltip));
+    expect(inHistory('총 14건'), findsOneWidget);
+    expect(inHistory('1 / 2'), findsOneWidget);
+    expect(inHistory('심박동 · 52.00 bpm'), findsOneWidget);
+    expect(inHistory('심박동 · 67.00 bpm'), findsOneWidget);
+
+    await _tap(tester, pageButton('다음 페이지'));
+    expect(inHistory('2 / 2'), findsOneWidget);
+    expect(inHistory('심박동 · 62.00 bpm'), findsOneWidget);
+    expect(inHistory('심박동 · 52.00 bpm'), findsNothing);
+    expect(inHistory('심박동 · 67.00 bpm'), findsNothing);
+    await _tap(tester, pageButton('이전 페이지'));
+    expect(inHistory('1 / 2'), findsOneWidget);
+    await _tap(tester, pageButton('다음 페이지'));
+
+    await _tap(tester, inHistory('전체 단계'));
+    await _tap(tester, find.text('주의').last);
+    expect(inHistory('총 13건'), findsOneWidget);
+    expect(inHistory('1 / 2'), findsOneWidget);
+    expect(inHistory('심박동 · 67.00 bpm'), findsOneWidget);
+    expect(inHistory('심박동 · 52.00 bpm'), findsNothing);
+
+    await _tap(tester, inHistory('주의').first);
+    await _tap(tester, find.text('위험').last);
+    expect(inHistory('총 1건'), findsOneWidget);
+    expect(inHistory('심박동 · 52.00 bpm'), findsOneWidget);
+    await _tap(tester, inHistory('전체 층'));
+    await _tap(tester, find.text('2층').last);
+    expect(inHistory('총 0건'), findsOneWidget);
+    await _tap(tester, inHistory('최근 기록일'));
+    await _tap(tester, find.text('최근 7일').last);
+    expect(inHistory('총 1건'), findsOneWidget);
+    expect(inHistory('심박동 · 51.00 bpm'), findsOneWidget);
+
+    await _tap(tester, find.text('301-1호 심박 위험!'));
+    expect(history, findsNothing);
+    expect(find.text('처리할 알림 2'), findsOneWidget);
+    await _tap(tester, find.text('알림 이력'));
+    expect(inHistory('최근 7일'), findsOneWidget);
+    expect(inHistory('심박동 · 51.00 bpm'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('Pending alert actions appear in the same panel history', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(1200, 800));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final store = _MemoryStore();
+    final controller = DashboardController(
+      patientRepository: _PatientFixture(),
+      vitalDataService: _ChangingVitals(),
+      assignmentStore: store,
+      clock: () => DateTime(2026, 11, 30, 8),
+    );
+    await tester.pumpWidget(RhcMonitorApp(createController: () => controller));
+    await tester.pumpAndSettle();
+
+    await _tap(tester, find.text('201-3호 심박 위험!'));
+    expect(find.text('처리할 알림 1'), findsOneWidget);
+    await _tap(tester, find.text('지속관찰'));
+    expect(find.text('처리할 알림 1'), findsOneWidget);
+    expect(store.entries.last['action'], '지속관찰');
+    await _tap(tester, find.text('조치완료'));
+    expect(find.text('처리할 알림 0'), findsOneWidget);
+    expect(find.text('확인할 알림이 없습니다.'), findsOneWidget);
+
+    await _tap(tester, find.text('알림 이력'));
+    expect(find.text('기록 시각이 있는 측정 데이터가 없습니다.'), findsOneWidget);
+    await _tap(tester, find.text('조치 기록'));
+    final journal = find.byKey(const ValueKey('alert-action-history'));
+    Finder inJournal(String text) =>
+        find.descendant(of: journal, matching: find.text(text));
+    expect(inJournal('조치완료'), findsOneWidget);
+    expect(inJournal('지속관찰'), findsOneWidget);
+    expect(inJournal('심박 위험 55 BPM'), findsWidgets);
+    expect(inJournal('2026.11.30 08:00:00'), findsWidgets);
+    expect(
+      tester.getTopLeft(inJournal('조치완료')).dy,
+      lessThan(tester.getTopLeft(inJournal('지속관찰')).dy),
+    );
+    expect(find.byType(Dialog), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+  });
 
   testWidgets('The gear beside each bed opens settings and saves updates', (
     tester,
@@ -283,8 +394,10 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('재확인'), findsOneWidget);
       await _tap(tester, find.text('조치완료'));
-      await _tap(tester, find.text('로그'));
-      expect(find.textContaining('조치완료'), findsOneWidget);
+      await _tap(tester, find.text('알림 이력'));
+      await _tap(tester, find.text('조치 기록'));
+      expect(find.text('조치완료'), findsOneWidget);
+      expect(find.text('재확인'), findsOneWidget);
       await tester.pumpWidget(const SizedBox());
     },
   );
@@ -603,6 +716,29 @@ class _ChangingVitals extends _VitalFixture {
           VitalRow(heart: 75, resp: 18, fall: 0),
         ]
       : const [];
+}
+
+class _HistoryVitals extends _VitalFixture {
+  @override
+  List<VitalRow> rowsOf(String label) {
+    final latestDay = DateTime(2026, 8, 11, 8);
+    VitalRow at(DateTime time, double heart) =>
+        VitalRow(recordedAt: time, heart: heart, resp: 18, fall: 0);
+    return switch (label) {
+      '201-3' => [
+        at(DateTime(2026, 8, 5, 8), 51),
+        for (var i = 0; i < 13; i++) ...[
+          at(
+            latestDay.add(Duration(minutes: i * 2)),
+            i == 0 ? 62 : (i == 12 ? 67 : 65),
+          ),
+          at(latestDay.add(Duration(minutes: i * 2 + 1)), 73),
+        ],
+      ],
+      '301-1' => [at(latestDay.add(const Duration(hours: 1)), 52)],
+      _ => const [],
+    };
+  }
 }
 
 class _MemoryStore extends AssignmentStore {
