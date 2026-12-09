@@ -15,12 +15,18 @@ class DashboardToolbar extends StatelessWidget {
     this.pendingAlertCount = 0,
     required this.onSettings,
     required this.onFirmwareUpdate,
+    this.dashboardUpdate,
+    this.onDashboardUpdate,
   });
 
   final VoidCallback onAlerts;
   final int pendingAlertCount;
   final VoidCallback onSettings;
   final VoidCallback onFirmwareUpdate;
+
+  /// Version of a newer dashboard build on the hub; shows the update button.
+  final String? dashboardUpdate;
+  final VoidCallback? onDashboardUpdate;
 
   @override
   Widget build(BuildContext context) => LayoutBuilder(
@@ -55,6 +61,13 @@ class DashboardToolbar extends StatelessWidget {
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [
                 const _SourceStatus(),
+                if (dashboardUpdate != null)
+                  FilledButton.tonalIcon(
+                    key: const ValueKey('dashboard-app-update'),
+                    onPressed: onDashboardUpdate,
+                    icon: const Icon(Icons.system_update_rounded, size: 18),
+                    label: Text(compact ? '새 버전' : '새 버전 업데이트'),
+                  ),
                 _DashboardClock(compact: compact),
                 OutlinedButton.icon(
                   onPressed: onAlerts,

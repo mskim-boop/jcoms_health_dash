@@ -10,6 +10,7 @@ import '../logic/measurement_statistics.dart';
 import '../models/bed.dart';
 import '../models/monitor_settings.dart';
 import '../models/vital_row.dart';
+import '../services/app_update.dart';
 import '../services/assignment_store.dart';
 import '../services/patient_repository.dart';
 import '../services/hub_client.dart';
@@ -30,7 +31,11 @@ class DashboardController extends ChangeNotifier {
     HubClient Function(String url)? hubClientFactory,
     AssignmentStore? assignmentStore,
     DateTime Function()? clock,
+    AppUpdater? updater,
+    void Function()? exitApp,
   }) : _clock = clock ?? DateTime.now,
+       _updater = updater ?? AppUpdater(),
+       _exitApp = exitApp ?? (() => exit(0)),
        _patientRepository = patientRepository ?? PatientRepository(),
        _sourceInjected = vitalDataService != null,
        _hubClientFactory = hubClientFactory ?? HubClient.new,
@@ -44,6 +49,42 @@ class DashboardController extends ChangeNotifier {
   HubClient? _hub;
   List<HubModule> _modules = const [];
   int _moduleTick = 0;
+  final AppUpdater _updater;
+  final void Function() _exitApp;
+  DashboardRelease? _dashboardUpdate;
+  int _updateTick = 0;
+  late final String? _dashboardVersion = _updater.localVersion;
+
+  /// Build name of this dashboard (version.txt), null for a development run.
+  String? get dashboardVersion => _dashboardVersion;
+
+  /// A newer dashboard build the hub offers, or null. Checked at start and
+  /// every 10 minutes while the hub is connected.
+  DashboardRelease? get dashboardUpdate => _dashboardUpdate;
+
+  Future<void> _checkDashboardUpdate() async {
+    final hub = _hubClient;
+    if (hub == null) return;
+    try {
+      final release = await hub.dashboardRelease();
+      _dashboardUpdate = _updater.offers(release) ? release : null;
+    } catch (_) {
+      // An older hub has no /api/dashboard; keep what we knew.
+    }
+  }
+
+  /// Download [dashboardUpdate] from the hub, start the installer and quit;
+  /// the installer starts the new dashboard (or the old one if it fails).
+  Future<void> installDashboardUpdate({
+    void Function(int received)? progress,
+  }) async {
+    final release = _dashboardUpdate;
+    if (release == null) throw StateError('설치할 업데이트가 없습니다.');
+    final target = _updater.downloadTarget(release);
+    await _liveHub.downloadDashboard(release, target, progress: progress);
+    await _updater.launchInstaller(target, release);
+    _exitApp();
+  }
 
   /// Modules the hub knows (live mode only).
   List<HubModule> get modules => _modules;
@@ -478,6 +519,7 @@ class DashboardController extends ChangeNotifier {
             if (_disposed) return;
             await _vitals.refresh();
             if (_moduleTick++ % 5 == 0) await _refreshModules();
+            if (_updateTick++ % 300 == 0) await _checkDashboardUpdate();
             _alerts = null;
             _measurements = null;
             await _scanAlerts();

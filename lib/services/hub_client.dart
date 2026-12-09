@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'app_update.dart';
+
 /// Installation values of a module on a bed (hub `installations` table).
 class ModuleInstallation {
   const ModuleInstallation({
@@ -640,6 +642,51 @@ class HubClient {
       );
     }
     return (decoded as Map<String, dynamic>)['path'] as String;
+  }
+
+  /// Latest dashboard build on the hub; null when none was uploaded.
+  Future<DashboardRelease?> dashboardRelease() async =>
+      DashboardRelease.fromJson(
+        await _call('GET', '/api/dashboard') as Map<String, dynamic>,
+      );
+
+  /// Download [release] into [target]; [progress] gets the bytes so far.
+  /// The size must match (the installer checks the SHA-256 too).
+  Future<void> downloadDashboard(
+    DashboardRelease release,
+    File target, {
+    void Function(int received)? progress,
+  }) async {
+    final request = await _client
+        .openUrl('GET', Uri.parse('$baseUrl/api/dashboard/file'))
+        .timeout(const Duration(seconds: 3));
+    final response = await request.close().timeout(
+      const Duration(seconds: 10),
+    );
+    if (response.statusCode != 200) {
+      final text = await response.transform(utf8.decoder).join();
+      throw StateError('업데이트 파일을 받지 못했습니다 (${response.statusCode}): $text');
+    }
+    await target.parent.create(recursive: true);
+    final sink = target.openWrite();
+    var received = 0;
+    try {
+      await for (final chunk in response.timeout(
+        const Duration(seconds: 30),
+      )) {
+        sink.add(chunk);
+        received += chunk.length;
+        progress?.call(received);
+      }
+    } finally {
+      await sink.close();
+    }
+    if (received != release.size) {
+      await target.delete();
+      throw StateError(
+        '업데이트 파일 크기가 맞지 않습니다 ($received / ${release.size} 바이트). 다시 시도해 주세요.',
+      );
+    }
   }
 
   /// Update every module of the hospital with the firmware file at [path]
