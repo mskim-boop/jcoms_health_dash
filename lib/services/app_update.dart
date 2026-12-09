@@ -103,10 +103,25 @@ class AppUpdater {
     File zip,
     DashboardRelease release, {
     String keyXml = signingKeyXml,
+    int? waitPid,
   }) async {
     final script = File('${zip.parent.path}\\install-update.ps1');
-    await script.writeAsString(installerScript, flush: true);
-    await Process.start('powershell.exe', [
+    // The public key goes into the script, not the command line: cmd.exe
+    // below would read its < and > as redirections.
+    await script.writeAsString(
+      installerScript.replaceFirst('__KEY_XML__', keyXml),
+      flush: true,
+    );
+    // Through `cmd /c start`: a console program started with Dart's
+    // detached mode gets no console, and powershell.exe then quits before
+    // running the script (the 2026-12-09 update of 7d8b3c2 died that way).
+    // `start` gives it a console of its own that outlives this program.
+    await Process.start('cmd.exe', [
+      '/c',
+      'start',
+      '""',
+      '/min',
+      'powershell.exe',
       '-NoProfile',
       '-ExecutionPolicy',
       'Bypass',
@@ -115,7 +130,7 @@ class AppUpdater {
       '-File',
       script.path,
       '-WaitPid',
-      '$pid',
+      '${waitPid ?? pid}',
       '-Zip',
       zip.path,
       '-Sha256',
@@ -123,16 +138,15 @@ class AppUpdater {
       '-Dir',
       installDir,
       '-Signature',
-      release.signature ?? '',
-      '-KeyXml',
-      keyXml,
+      release.signature ?? '-',
     ], mode: ProcessStartMode.detached);
   }
 
   /// The installer (written next to the download each time).
   static const installerScript = r'''
-param([int]$WaitPid, [string]$Zip, [string]$Sha256, [string]$Dir, [string]$Signature, [string]$KeyXml)
+param([int]$WaitPid, [string]$Zip, [string]$Sha256, [string]$Dir, [string]$Signature)
 $ErrorActionPreference = 'Stop'
+$KeyXml = '__KEY_XML__'
 $log = Join-Path (Split-Path $Zip) 'install-update.log'
 function Log($text) { Add-Content -Path $log -Value ((Get-Date -Format 'yyyy-MM-dd HH:mm:ss') + ' ' + $text) -Encoding UTF8 }
 $exe = Join-Path $Dir 'rhc_monitor_v2.exe'
@@ -143,7 +157,7 @@ try {
   try { Wait-Process -Id $WaitPid -Timeout 60 -ErrorAction SilentlyContinue } catch {}
   Start-Sleep -Milliseconds 500
   if ((Get-FileHash -Algorithm SHA256 -Path $Zip).Hash -ne $Sha256.ToUpper()) { throw 'SHA-256 does not match the hub' }
-  if (-not $Signature) { throw 'unsigned update' }
+  if (-not $Signature -or $Signature -eq '-') { throw 'unsigned update' }
   $rsa = New-Object System.Security.Cryptography.RSACryptoServiceProvider
   $rsa.FromXmlString($KeyXml)
   $digest = [System.Security.Cryptography.SHA256]::Create().ComputeHash([System.IO.File]::ReadAllBytes($Zip))

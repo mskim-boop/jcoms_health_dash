@@ -42,6 +42,59 @@ void main() {
     );
   });
 
+  test(
+    'the installer really starts from this program and checks the signature',
+    () async {
+      // The way the dashboard launches it (cmd start, detached), against a
+      // throwaway install folder and a fixture build signed by a test key.
+      Future<String> install(String signature) async {
+        final app = Directory('${dir.path}\\app')..createSync();
+        File('${app.path}\\version.txt').writeAsStringSync('old1');
+        File('${app.path}\\rhc_monitor_v2.exe').writeAsStringSync('old');
+        Directory('${app.path}\\records').createSync();
+        File('${app.path}\\records\\p.txt').writeAsStringSync('patient');
+        final dl = Directory('${dir.path}\\dl')..createSync();
+        final zip = File(
+          'test/fixtures/test-update.zip',
+        ).copySync('${dl.path}\\dashboard-new2.zip');
+        final log = File('${dl.path}\\install-update.log');
+        if (log.existsSync()) log.deleteSync();
+        await AppUpdater(installDir: app.path).launchInstaller(
+          zip,
+          DashboardRelease(
+            version: 'new2',
+            sha256:
+                '1125b4987e9c0f41fd2b2410c9a02e906abf057d5c30da174dd3a920da18c6f0',
+            size: 271,
+            signature: signature,
+          ),
+          keyXml: File('test/fixtures/test-update-key.xml').readAsStringSync(),
+          waitPid: 999999, // the test keeps running: wait for no process
+        );
+        for (var i = 0; i < 150; i++) {
+          if (log.existsSync() &&
+              RegExp(r'installed|failed').hasMatch(log.readAsStringSync())) {
+            break;
+          }
+          await Future<void>.delayed(const Duration(milliseconds: 200));
+        }
+        expect(
+          File('${app.path}\\records\\p.txt').readAsStringSync(),
+          'patient',
+        );
+        return File('${app.path}\\version.txt').readAsStringSync().trim();
+      }
+
+      final good = File(
+        'test/fixtures/test-update.zip.sig',
+      ).readAsStringSync().trim();
+      final forged = '${good.substring(0, 10)}A${good.substring(11)}';
+      expect(await install(forged), 'old1');
+      expect(await install(good), 'new2');
+    },
+    timeout: const Timeout(Duration(minutes: 2)),
+  );
+
   test('reads the hub release and downloads it, checking the size', () async {
     final zip = utf8.encode('zip');
     var body = <String, Object>{};
