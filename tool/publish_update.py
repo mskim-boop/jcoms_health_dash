@@ -29,7 +29,7 @@ NOISE = ("pubspec.lock", "windows/flutter/", "analysis_options.yaml")
 
 
 def git(*args):
-    return subprocess.run(["git", *args], cwd=ROOT, check=True, capture_output=True, text=True).stdout.strip()
+    return subprocess.run(["git", *args], cwd=ROOT, check=True, capture_output=True, text=True).stdout.rstrip()
 
 
 def flutter():
@@ -41,7 +41,7 @@ def flutter():
 
 
 def version(allow_dirty):
-    dirty = [line[3:] for line in git("status", "--porcelain").splitlines()
+    dirty = [line[3:] for line in git("status", "--porcelain", "--untracked-files=no").splitlines()
              if not line[3:].replace("\\", "/").startswith(NOISE)]
     if dirty and not allow_dirty:
         sys.exit("uncommitted changes (commit first, or --allow-dirty):\n  " + "\n  ".join(dirty))
