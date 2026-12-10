@@ -209,7 +209,7 @@ class _GlobalSettingsState extends State<_GlobalSettings>
       _tabs.animateTo(0);
       setState(
         () => _error =
-            '다른 PC의 허브에는 허브 접속 코드가 필요합니다. 허브 PC의 data\api-tls\dashboard-access-code.txt 에 있는 한 줄을 붙여 넣어 주세요.',
+            '다른 PC의 허브에는 허브 접속 코드가 필요합니다. 허브 PC의 data\\api-tls\\dashboard-access-code.txt 에 있는 한 줄을 붙여 넣어 주세요.',
       );
       return;
     }
@@ -475,7 +475,7 @@ class _GlobalSettingsState extends State<_GlobalSettings>
             decoration: InputDecoration(
               labelText: '허브 접속 코드',
               helperText:
-                  '허브 PC의 data\api-tls\dashboard-access-code.txt 에 있는 한 줄',
+                  '허브 PC의 data\\api-tls\\dashboard-access-code.txt 에 있는 한 줄',
               suffixIcon: IconButton(
                 tooltip: _showCode ? '코드 숨기기' : '코드 보기',
                 icon: Icon(_showCode ? Icons.visibility_off : Icons.visibility),
