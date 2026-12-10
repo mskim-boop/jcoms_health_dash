@@ -265,6 +265,19 @@ void main() {
 
     await openSettings();
     expect(tester.widget<SwitchListTile>(autoSwitch).value, isFalse);
+
+    // An https hub asks for the access code and names the file with its
+    // backslashes (a Dart '\a' once swallowed them).
+    await tester.enterText(
+      find.widgetWithText(TextField, 'http://127.0.0.1:1'),
+      'https://192.168.0.10:8770',
+    );
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('hub-access-code')), findsOneWidget);
+    expect(
+      find.textContaining(r'data\api-tls\dashboard-access-code.txt'),
+      findsWidgets,
+    );
     expect(tester.takeException(), isNull);
     await closeDashboard(tester);
   });
