@@ -245,10 +245,7 @@ void main() {
     Future<void> openSettings() async {
       await tester.tap(find.text('전체 설정'));
       await tester.pumpAndSettle();
-      await tester.drag(
-        find.byType(ListView).hitTestable().first,
-        const Offset(0, -380),
-      );
+      await tester.tap(find.byKey(const ValueKey('settings-menu-app')));
       await tester.pumpAndSettle();
       expect(autoSwitch.hitTestable(), findsOneWidget);
     }
@@ -268,6 +265,8 @@ void main() {
 
     // An https hub asks for the access code and names the file with its
     // backslashes (a Dart '\a' once swallowed them).
+    await tester.tap(find.byKey(const ValueKey('settings-menu-hub')));
+    await tester.pumpAndSettle();
     await tester.enterText(
       find.widgetWithText(TextField, 'http://127.0.0.1:1'),
       'https://192.168.0.10:8770',
@@ -278,6 +277,29 @@ void main() {
       find.textContaining(r'data\api-tls\dashboard-access-code.txt'),
       findsWidgets,
     );
+    expect(tester.takeException(), isNull);
+    await closeDashboard(tester);
+  });
+
+  testWidgets('program settings shows both versions and opens the updater', (
+    tester,
+  ) async {
+    await build(tester, autoUpdate: false);
+    await showDashboard(tester);
+    await wait(tester, 2);
+    await tester.tap(find.text('전체 설정'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('settings-menu-app')));
+    await tester.pumpAndSettle();
+    expect(find.text('현재 대시보드 버전'), findsOneWidget);
+    expect(find.text(controller.dashboardVersion!), findsOneWidget);
+    expect(find.text('허브의 새 버전'), findsOneWidget);
+    expect(find.text(_release.version), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('settings-app-update')));
+    await tester.pumpAndSettle();
+    expect(updateDialog.hitTestable(), findsOneWidget);
+    expect(find.textContaining('새 버전  new2'), findsOneWidget);
+    expect(hub.downloads, 0);
     expect(tester.takeException(), isNull);
     await closeDashboard(tester);
   });
@@ -412,6 +434,10 @@ class _Vitals extends VitalDataService {
 
 class _Hub extends HubClient {
   _Hub() : super('http://127.0.0.1:1');
+
+  @override
+  Future<FirmwareRollout?> rolloutStatus() async => null;
+
   int downloads = 0;
   bool fail = false;
   DashboardRelease release = _release;

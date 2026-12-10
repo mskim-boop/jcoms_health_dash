@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -7,17 +8,24 @@ import '../models/monitor_settings.dart';
 import '../services/hub_access.dart';
 import '../state/dashboard_controller.dart';
 import '../theme/app_theme.dart';
+import 'dashboard_update_dialog.dart';
+import 'firmware_rollout_dialog.dart';
 import 'module_hub_address_dialog.dart';
 import 'module_wifi_dialog.dart';
 
 Future<void> showGlobalSettings(
   BuildContext context,
-  DashboardController controller,
-) async {
+  DashboardController controller, {
+  FirmwareFilePicker? pickFirmwareFile,
+}) async {
   final saved = await showDialog<bool>(
     context: context,
     barrierDismissible: false,
-    builder: (_) => _GlobalSettings(controller: controller),
+    builder: (_) => _GlobalSettings(
+      controller: controller,
+      pickFirmwareFile: pickFirmwareFile,
+    ),
+    barrierColor: AppColors.modalVeil.withValues(alpha: .55),
   );
   if (context.mounted && saved == true) {
     ScaffoldMessenger.of(context).showSnackBar(
@@ -50,7 +58,10 @@ class _FloorDraft {
   String count;
   String bulk = '';
   int bulkVersion = 0;
-  bool edited = false;
+  bool get hasChanges {
+    if (roomCount != original.length) return true;
+    return visibleRooms.any((room) => bedCount(room) != original[room]?.length);
+  }
 
   int? get roomCount {
     final n = int.tryParse(count);
@@ -59,7 +70,7 @@ class _FloorDraft {
 
   void updateCount(String value) {
     count = value;
-    edited = true;
+
     final n = roomCount;
     if (n == null || names.length >= n) return;
     // Append higher conventional room numbers first, keeping existing room identities.
@@ -117,22 +128,67 @@ class _FloorDraft {
   }
 }
 
+enum _Section {
+  general(
+    '일반',
+    '병원 정보',
+    '대시보드에 표시할 병원 이름을 설정합니다.',
+    Icons.local_hospital_outlined,
+  ),
+  alert(
+    '경보 기준',
+    '심박·호흡 범위',
+    '저장하면 모든 층의 카드, 처리할 알림과 알림 이력을 이 범위로 판정합니다.',
+    Icons.monitor_heart_outlined,
+  ),
+  beds('병상 구성', '층별 호실·침대', '층을 선택한 뒤 호실과 침대 개수를 변경합니다.', Icons.bed_outlined),
+  hub('허브 연결', '실시간 데이터 연결', '대시보드의 데이터 출처와 허브 접속 정보를 설정합니다.', Icons.sensors),
+  modules(
+    '모듈',
+    '모듈 기본 설정',
+    '허브에 등록된 레이더 모듈의 연결 정보를 관리합니다.',
+    Icons.router_outlined,
+  ),
+  firmware(
+    '펌웨어 업데이트',
+    '병원 전체 펌웨어',
+    '등록된 레이더 모듈을 한 대씩 순차 업데이트합니다.',
+    Icons.system_update_alt_rounded,
+  ),
+  app(
+    '프로그램 업데이트',
+    '대시보드 버전 관리',
+    '설치된 버전과 허브에서 제공하는 새 버전을 확인합니다.',
+    Icons.system_update_rounded,
+  );
+
+  const _Section(this.label, this.title, this.description, this.icon);
+  final String label;
+  final String title;
+  final String description;
+  final IconData icon;
+}
+
 class _GlobalSettings extends StatefulWidget {
-  const _GlobalSettings({required this.controller});
+  const _GlobalSettings({required this.controller, this.pickFirmwareFile});
   final DashboardController controller;
+  final FirmwareFilePicker? pickFirmwareFile;
 
   @override
   State<_GlobalSettings> createState() => _GlobalSettingsState();
 }
 
-class _GlobalSettingsState extends State<_GlobalSettings>
-    with SingleTickerProviderStateMixin {
-  late final _tabs = TabController(length: 2, vsync: this);
+class _GlobalSettingsState extends State<_GlobalSettings> {
+  late final _initial = widget.controller.settings;
+  _Section _section = _Section.general;
+  _Section? _errorSection;
+  final _firmwareActivity = ValueNotifier<FirmwareActivity>((
+    running: false,
+    busy: false,
+  ));
+  bool _confirmingClose = false;
   late final _ranges = [
-    for (final range in [
-      widget.controller.settings.heart,
-      widget.controller.settings.breath,
-    ])
+    for (final range in [_initial.heart, _initial.breath])
       range.boundaries.map(_number).toList(),
   ];
   late final _floors = {
@@ -147,22 +203,20 @@ class _GlobalSettingsState extends State<_GlobalSettings>
       .floor;
   bool _saving = false;
   String? _error;
-  late bool _live = widget.controller.settings.hubUrl != null;
-  late bool _autoUpdate = widget.controller.settings.autoUpdate;
+  late bool _live = _initial.hubUrl != null;
+  late bool _autoUpdate = _initial.autoUpdate;
   late final _hub = TextEditingController(
-    text: widget.controller.settings.hubUrl ?? MonitorSettings.defaultHubUrl,
+    text: _initial.hubUrl ?? MonitorSettings.defaultHubUrl,
   );
   late final _hubCode = TextEditingController(
-    text: widget.controller.settings.hubAccessCode ?? '',
+    text: _initial.hubAccessCode ?? '',
   );
   bool _showCode = false;
-  late final _hospital = TextEditingController(
-    text: widget.controller.settings.hospitalName,
-  );
+  late final _hospital = TextEditingController(text: _initial.hospitalName);
 
   @override
   void dispose() {
-    _tabs.dispose();
+    _firmwareActivity.dispose();
     _hub.dispose();
     _hubCode.dispose();
     _hospital.dispose();
@@ -176,53 +230,71 @@ class _GlobalSettingsState extends State<_GlobalSettings>
     return r.isValid ? r : null;
   }
 
+  bool get _needsHubCode => _live && _hub.text.trim().startsWith('https://');
+  String? get _draftHub => _live ? _hub.text.trim() : null;
+  String? get _draftCode => _needsHubCode ? _hubCode.text.trim() : null;
+  bool get _hubChanged =>
+      _draftHub != _initial.hubUrl ||
+      (_draftCode ?? '') != (_initial.hubAccessCode ?? '');
+
+  Set<_Section> get _dirty => {
+    if (_hospital.text.trim() != _initial.hospitalName) _Section.general,
+    if (!listEquals(_range(0)?.boundaries, _initial.heart.boundaries) ||
+        !listEquals(_range(1)?.boundaries, _initial.breath.boundaries))
+      _Section.alert,
+    if (_floors.values.any((f) => f.hasChanges)) _Section.beds,
+    if (_hubChanged) _Section.hub,
+    if (_autoUpdate != _initial.autoUpdate) _Section.app,
+  };
+
+  void _showError(_Section section, String message, {int? floor}) {
+    setState(() {
+      _section = section;
+      _errorSection = section;
+      _error = message;
+      if (floor != null) _floor = floor;
+    });
+  }
+
   Future<void> _save() async {
-    if (_saving) return;
+    if (_saving || _firmwareActivity.value.busy) return;
     FocusScope.of(context).unfocus();
     final heart = _range(0);
     final breath = _range(1);
     if (heart == null || breath == null) {
-      _tabs.animateTo(0);
-      setState(
-        () => _error =
-            '${heart == null ? '심박' : '호흡'}의 낮은 쪽부터 경계값을 순서대로 입력해 주세요.',
+      _showError(
+        _Section.alert,
+        '${heart == null ? '심박' : '호흡'}의 낮은 쪽부터 경계값을 순서대로 입력해 주세요.',
       );
       return;
     }
     final hospital = _hospital.text.trim();
     if (hospital.isEmpty) {
-      _tabs.animateTo(0);
-      setState(() => _error = '병원 이름을 입력해 주세요.');
+      _showError(_Section.general, '병원 이름을 입력해 주세요.');
       return;
     }
-    final hub = _hub.text.trim();
-    if (_live && !MonitorSettings.isValidHubUrl(hub)) {
-      _tabs.animateTo(0);
-      setState(
-        () => _error =
-            '대시보드 허브 URL을 http://127.0.0.1:8770 또는 https://192.168.0.10:8770 형식으로 입력해 주세요.',
+    final hub = _draftHub;
+    if (hub != null && !MonitorSettings.isValidHubUrl(hub)) {
+      _showError(
+        _Section.hub,
+        '대시보드 허브 URL을 http://127.0.0.1:8770 또는 https://192.168.0.10:8770 형식으로 입력해 주세요.',
       );
       return;
     }
-    final code = _hubCode.text.trim();
-    if (_live && hub.startsWith('https://') && !HubAccess.isValidCode(code)) {
-      _tabs.animateTo(0);
-      setState(
-        () => _error =
-            '다른 PC의 허브에는 허브 접속 코드가 필요합니다. 허브 PC의 data\\api-tls\\dashboard-access-code.txt 에 있는 한 줄을 붙여 넣어 주세요.',
+    final code = _draftCode;
+    if (code != null && !HubAccess.isValidCode(code)) {
+      _showError(
+        _Section.hub,
+        r'다른 PC의 허브에는 허브 접속 코드가 필요합니다. 허브 PC의 data\api-tls\dashboard-access-code.txt 에 있는 한 줄을 붙여 넣어 주세요.',
       );
       return;
     }
     final overrides = {...widget.controller.settings.floorOverrides};
-    for (final f in _floors.values.where((f) => f.edited)) {
+    for (final f in _floors.values.where((f) => f.hasChanges)) {
       try {
         overrides[f.floor] = f.buildLayout();
       } on FormatException catch (e) {
-        _tabs.animateTo(1);
-        setState(() {
-          _floor = f.floor;
-          _error = e.message;
-        });
+        _showError(_Section.beds, e.message, floor: f.floor);
         return;
       }
     }
@@ -236,8 +308,8 @@ class _GlobalSettingsState extends State<_GlobalSettings>
           heart: heart,
           breath: breath,
           floorOverrides: overrides,
-          hubUrl: _live ? hub : null,
-          hubAccessCode: _live && hub.startsWith('https://') ? code : null,
+          hubUrl: hub,
+          hubAccessCode: code,
           hospitalName: hospital,
           layoutPresets: widget.controller.settings.layoutPresets,
           autoUpdate: _autoUpdate,
@@ -246,164 +318,376 @@ class _GlobalSettingsState extends State<_GlobalSettings>
       if (mounted) Navigator.of(context).pop(true);
     } catch (e) {
       if (mounted) {
-        setState(() {
-          _saving = false;
-          _error = e is StateError ? e.message : '설정을 저장하지 못했습니다. $e';
-        });
+        final message = e is StateError ? e.message : '설정을 저장하지 못했습니다. $e';
+        final occupiedFloor = int.tryParse(
+          RegExp(
+                r'^(\d)\d+-\d+ 침상에 환자가 배정되어 있습니다\.',
+              ).firstMatch(message)?.group(1) ??
+              '',
+        );
+        setState(() => _saving = false);
+        if (_floors.containsKey(occupiedFloor)) {
+          _showError(_Section.beds, message, floor: occupiedFloor);
+        } else {
+          _showError(_section, message);
+        }
       }
     }
   }
 
   void _change(VoidCallback update) => setState(() {
-    _error = null;
+    if (_errorSection == _section) _error = null;
     update();
   });
 
+  void _select(_Section section) {
+    if (_section == section) return;
+    FocusScope.of(context).unfocus();
+    setState(() {
+      _section = section;
+    });
+  }
+
+  Future<void> _close() async {
+    if (_saving || _confirmingClose || _firmwareActivity.value.busy) return;
+    if (_dirty.isEmpty) {
+      Navigator.of(context).pop(false);
+      return;
+    }
+    FocusScope.of(context).unfocus();
+    setState(() => _confirmingClose = true);
+    final discard = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('저장하지 않은 변경사항'),
+        content: const Text('전체 설정을 닫으면 저장하지 않은 변경사항이 사라집니다.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('계속 편집'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('저장하지 않고 닫기'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted) return;
+    setState(() => _confirmingClose = false);
+    if (discard == true) Navigator.of(context).pop(false);
+  }
+
   @override
-  Widget build(BuildContext context) => PopScope(
-    canPop: !_saving,
-    child: Dialog(
-      backgroundColor: AppColors.pageBg,
-      insetPadding: const EdgeInsets.all(16),
-      clipBehavior: Clip.antiAlias,
-      child: SizedBox(
-        width: 760,
-        height: 650,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            ColoredBox(
-              color: Colors.white,
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(22, 16, 16, 0),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
+  Widget build(BuildContext context) => ValueListenableBuilder(
+    valueListenable: _firmwareActivity,
+    builder: (context, firmware, _) {
+      final dirty = _dirty;
+      final locked = _saving || firmware.busy;
+      return PopScope<bool>(
+        canPop: !locked && !_confirmingClose && dirty.isEmpty,
+        onPopInvokedWithResult: (didPop, _) {
+          if (!didPop) _close();
+        },
+        child: CallbackShortcuts(
+          bindings: {const SingleActivator(LogicalKeyboardKey.escape): _close},
+          child: Dialog(
+            insetPadding: const EdgeInsets.all(AppSpace.x16),
+            backgroundColor: AppColors.cardBg,
+            shape: AppSpace.panelShape,
+            clipBehavior: Clip.antiAlias,
+            child: SizedBox(
+              width: 1100,
+              height: 760,
+              child: Column(
+                children: [
+                  _header(locked),
+                  Expanded(
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        const Icon(
-                          Icons.settings_outlined,
-                          color: AppColors.floorBtnSelected,
-                        ),
-                        const SizedBox(width: 10),
-                        const Text(
-                          '전체 설정',
-                          style: TextStyle(
-                            fontSize: 23,
-                            fontWeight: FontWeight.w800,
-                          ),
-                        ),
-                        if (widget.controller.isLive)
-                          Expanded(
-                            child: Wrap(
-                              alignment: WrapAlignment.end,
+                        _menu(dirty, firmware.running, locked),
+                        Expanded(
+                          child: ColoredBox(
+                            color: AppColors.pageBg,
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
                               children: [
-                                TextButton.icon(
-                                  onPressed: _saving
-                                      ? null
-                                      : () => showModuleWifiBatch(
-                                          context,
-                                          widget.controller,
-                                        ),
-                                  icon: const Icon(Icons.wifi, size: 18),
-                                  label: const Text('모듈 Wi-Fi'),
-                                ),
-                                TextButton.icon(
-                                  key: const ValueKey(
-                                    'module-hub-address-entry',
+                                _sectionHeader(),
+                                if (_errorSection == _section && _error != null)
+                                  Padding(
+                                    padding: const EdgeInsets.fromLTRB(
+                                      AppSpace.x24,
+                                      0,
+                                      AppSpace.x24,
+                                      AppSpace.x12,
+                                    ),
+                                    child: Semantics(
+                                      liveRegion: true,
+                                      child: _notice(
+                                        Icons.error_outline,
+                                        _error!,
+                                        error: true,
+                                      ),
+                                    ),
                                   ),
-                                  onPressed: _saving
-                                      ? null
-                                      : () => showModuleHubAddress(
-                                          context,
-                                          widget.controller,
-                                        ),
-                                  icon: const Icon(
-                                    Icons.dns_outlined,
-                                    size: 18,
-                                  ),
-                                  label: const Text('모듈 허브 주소'),
-                                ),
+                                Expanded(child: _workspace()),
                               ],
                             ),
                           ),
-                      ],
-                    ),
-                    TabBar(
-                      controller: _tabs,
-                      tabs: const [
-                        Tab(text: '심박·호흡 범위'),
-                        Tab(text: '층별 호실·침대'),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-            ),
-            Expanded(
-              child: AbsorbPointer(
-                absorbing: _saving,
-                child: TabBarView(
-                  controller: _tabs,
-                  children: [
-                    ListView(
-                      padding: const EdgeInsets.all(16),
-                      children: [
-                        _hospitalCard(),
-                        const SizedBox(height: 10),
-                        _rangeCard(0, '심박', 'BPM', Icons.favorite_outline),
-                        const SizedBox(height: 10),
-                        _rangeCard(1, '호흡', 'RPM', Icons.air),
-                        const Padding(
-                          padding: EdgeInsets.fromLTRB(6, 12, 6, 0),
-                          child: Text(
-                            '저장하면 모든 층의 카드, 처리할 알림과 알림 이력을 이 범위로 판정합니다.',
-                          ),
                         ),
-                        const SizedBox(height: 10),
-                        _sourceCard(),
                       ],
                     ),
-                    _floorPanel(),
-                  ],
-                ),
-              ),
-            ),
-            if (_error != null)
-              Padding(
-                padding: const EdgeInsets.fromLTRB(20, 8, 20, 0),
-                child: Semantics(
-                  liveRegion: true,
-                  child: Text(
-                    _error!,
-                    style: const TextStyle(
-                      color: AppColors.statusRed,
-                      fontWeight: FontWeight.w700,
-                    ),
                   ),
-                ),
-              ),
-            Padding(
-              padding: const EdgeInsets.all(14),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.end,
-                children: [
-                  TextButton(
-                    onPressed: _saving ? null : () => Navigator.pop(context),
-                    child: const Text('취소'),
-                  ),
-                  const SizedBox(width: 10),
-                  FilledButton.icon(
-                    onPressed: _saving ? null : _save,
-                    icon: const Icon(Icons.check),
-                    label: Text(_saving ? '저장 중' : '설정 저장'),
-                  ),
+                  _footer(dirty.length, locked),
                 ],
               ),
             ),
-          ],
+          ),
         ),
+      );
+    },
+  );
+
+  Widget _header(bool locked) => Container(
+    decoration: const BoxDecoration(
+      border: Border(bottom: BorderSide(color: AppColors.cardBorder)),
+    ),
+    padding: const EdgeInsets.fromLTRB(
+      AppSpace.x24,
+      AppSpace.x12,
+      AppSpace.x16,
+      AppSpace.x12,
+    ),
+    child: Row(
+      children: [
+        _iconTile(Icons.settings_outlined),
+        const SizedBox(width: AppSpace.x12),
+        const Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('전체 설정', style: AppType.section),
+              Text('병원 및 레이더 관제 환경 관리', style: _quiet),
+            ],
+          ),
+        ),
+        IconButton(
+          tooltip: '전체 설정 닫기',
+          onPressed: locked ? null : _close,
+          icon: const Icon(Icons.close),
+        ),
+      ],
+    ),
+  );
+
+  Widget _menu(Set<_Section> dirty, bool firmwareRunning, bool locked) =>
+      SizedBox(
+        width: 246,
+        child: Material(
+          color: AppColors.sidebarBg,
+          child: ListView(
+            padding: const EdgeInsets.all(AppSpace.x12),
+            children: [
+              const Padding(
+                padding: EdgeInsets.fromLTRB(
+                  AppSpace.x12,
+                  AppSpace.x8,
+                  AppSpace.x12,
+                  AppSpace.x8,
+                ),
+                child: Text(
+                  '설정 메뉴',
+                  style: TextStyle(
+                    fontSize: 13,
+                    color: AppColors.sidebarText,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+              for (final section in _Section.values)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: AppSpace.x4),
+                  child: _menuItem(
+                    section,
+                    selected: section == _section,
+                    dirty: dirty.contains(section),
+                    running: section == _Section.firmware && firmwareRunning,
+                    locked: locked,
+                  ),
+                ),
+            ],
+          ),
+        ),
+      );
+
+  Widget _menuItem(
+    _Section section, {
+    required bool selected,
+    required bool dirty,
+    required bool running,
+    required bool locked,
+  }) => Semantics(
+    selected: selected,
+    child: TextButton(
+      key: ValueKey('settings-menu-${section.name}'),
+      onPressed: locked ? null : () => _select(section),
+      style: TextButton.styleFrom(
+        alignment: Alignment.centerLeft,
+        foregroundColor: selected
+            ? AppColors.sidebarTextActive
+            : AppColors.sidebarText,
+        backgroundColor: selected
+            ? AppColors.sidebarActiveBg
+            : Colors.transparent,
+        disabledForegroundColor: AppColors.sidebarText.withValues(alpha: .65),
+        padding: const EdgeInsets.symmetric(
+          horizontal: AppSpace.x12,
+          vertical: AppSpace.x8,
+        ),
+        minimumSize: const Size.fromHeight(46),
       ),
+      child: Row(
+        children: [
+          Icon(section.icon, size: 20),
+          const SizedBox(width: AppSpace.x8),
+          Expanded(
+            child: Text(section.label, style: const TextStyle(fontSize: 15)),
+          ),
+          if (dirty)
+            Tooltip(
+              message: '저장하지 않은 변경사항',
+              child: Icon(
+                Icons.circle,
+                size: 9,
+                color: AppColors.watchBorder,
+                key: ValueKey('settings-dirty-${section.name}'),
+              ),
+            ),
+          if (running)
+            const Padding(
+              padding: EdgeInsets.only(left: AppSpace.x4),
+              child: _SettingsBadge(
+                key: ValueKey('settings-firmware-running'),
+                label: '진행 중',
+                ink: AppColors.brandInk,
+                surface: AppColors.tintSurface,
+              ),
+            ),
+        ],
+      ),
+    ),
+  );
+
+  Widget _sectionHeader() => Padding(
+    padding: const EdgeInsets.fromLTRB(
+      AppSpace.x24,
+      AppSpace.x16,
+      AppSpace.x24,
+      AppSpace.x12,
+    ),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(_section.title, style: AppType.section),
+        Text(_section.description, style: _quiet),
+      ],
+    ),
+  );
+
+  Widget _workspace() => AbsorbPointer(
+    absorbing: _saving,
+    child: Stack(
+      fit: StackFit.expand,
+      children: [
+        if (_section != _Section.firmware)
+          KeyedSubtree(key: ValueKey(_section), child: _sectionContent()),
+        Offstage(
+          key: const ValueKey('firmware-workspace'),
+          offstage: _section != _Section.firmware,
+          child: TickerMode(
+            enabled: _section == _Section.firmware,
+            child: ExcludeFocus(
+              excluding: _section != _Section.firmware,
+              child: FirmwareRolloutPanel(
+                controller: widget.controller,
+                pickFile: widget.pickFirmwareFile,
+                activity: _firmwareActivity,
+                visible: _section == _Section.firmware,
+              ),
+            ),
+          ),
+        ),
+      ],
+    ),
+  );
+
+  Widget _sectionContent() => switch (_section) {
+    _Section.general => _page([_hospitalCard()]),
+    _Section.alert => _page([
+      _rangeCard(0, '심박', 'BPM', Icons.favorite_outline),
+      const SizedBox(height: AppSpace.x12),
+      _rangeCard(1, '호흡', 'RPM', Icons.air),
+    ]),
+    _Section.beds => _floorPanel(),
+    _Section.hub => _page([
+      _connectionCard(),
+      const SizedBox(height: AppSpace.x12),
+      _sourceCard(),
+    ]),
+    _Section.modules => _page([_moduleCards()]),
+    _Section.app => _page([_programCards()]),
+    _Section.firmware => const SizedBox.shrink(),
+  };
+
+  Widget _page(List<Widget> children) => ListView(
+    padding: const EdgeInsets.fromLTRB(
+      AppSpace.x24,
+      0,
+      AppSpace.x24,
+      AppSpace.x20,
+    ),
+    children: children,
+  );
+
+  Widget _footer(int dirtyCount, bool locked) => Container(
+    decoration: const BoxDecoration(
+      border: Border(top: BorderSide(color: AppColors.cardBorder)),
+    ),
+    padding: const EdgeInsets.symmetric(
+      horizontal: AppSpace.x24,
+      vertical: AppSpace.x12,
+    ),
+    child: Row(
+      children: [
+        Icon(
+          dirtyCount == 0 ? Icons.info_outline : Icons.edit_outlined,
+          size: 18,
+          color: dirtyCount == 0
+              ? AppColors.textSecondary
+              : AppColors.statusOrange,
+        ),
+        const SizedBox(width: AppSpace.x8),
+        Expanded(
+          child: Text(
+            dirtyCount == 0
+                ? _section == _Section.firmware
+                      ? '펌웨어 업데이트는 [설정 저장]과 별개입니다.'
+                      : '설정값은 [설정 저장]을 눌러 적용합니다.'
+                : '$dirtyCount개 메뉴에 저장하지 않은 변경사항이 있습니다.',
+            style: _quiet.copyWith(
+              color: dirtyCount == 0 ? null : AppColors.statusOrange,
+            ),
+          ),
+        ),
+        TextButton(onPressed: locked ? null : _close, child: const Text('취소')),
+        const SizedBox(width: AppSpace.x8),
+        FilledButton.icon(
+          onPressed: locked ? null : _save,
+          icon: const Icon(Icons.check, size: 20),
+          label: Text(_saving ? '저장 중' : '설정 저장'),
+        ),
+      ],
     ),
   );
 
@@ -424,6 +708,7 @@ class _GlobalSettingsState extends State<_GlobalSettings>
               labelText: '병원 이름',
               helperText: '대시보드 상단에 표시됩니다.',
               hintText: MonitorSettings.defaultHospitalName,
+              border: OutlineInputBorder(),
             ),
             onChanged: (_) => _change(() {}),
           ),
@@ -432,42 +717,103 @@ class _GlobalSettingsState extends State<_GlobalSettings>
     ),
   );
 
+  Widget _connectionCard() => ListenableBuilder(
+    listenable: widget.controller,
+    builder: (context, _) {
+      final live = widget.controller.isLive;
+      final error = widget.controller.liveError;
+      final (label, ink, surface, icon) = !live
+          ? (
+              '기록 재생 중',
+              AppColors.statusGray,
+              AppColors.awaySurface,
+              Icons.play_circle_outline,
+            )
+          : error == null
+          ? (
+              '실시간 수신',
+              AppColors.statusGreen,
+              AppColors.okSurface,
+              Icons.sensors,
+            )
+          : (
+              '허브 연결 끊김',
+              AppColors.offlineInk,
+              AppColors.offlineSurface,
+              Icons.sensors_off,
+            );
+      return _Panel(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Wrap(
+              spacing: AppSpace.x12,
+              runSpacing: AppSpace.x8,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                const Text('현재 연결 상태', style: AppType.strong),
+                _SettingsBadge(
+                  label: label,
+                  ink: ink,
+                  surface: surface,
+                  icon: icon,
+                ),
+              ],
+            ),
+            if (live && error != null) ...[
+              const SizedBox(height: AppSpace.x8),
+              Text(error, style: _quiet),
+            ],
+            if (_hubChanged) ...[
+              const SizedBox(height: AppSpace.x8),
+              const Text(
+                '여기에는 저장된 연결 상태를 표시합니다. 변경사항은 저장 후 적용됩니다.',
+                style: _quiet,
+              ),
+            ],
+          ],
+        ),
+      );
+    },
+  );
+
   Widget _sourceCard() => _Panel(
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Material(
-          type: MaterialType.transparency,
-          child: SwitchListTile(
-            key: const Key('live-source'),
-            contentPadding: EdgeInsets.zero,
-            secondary: const Icon(
-              Icons.sensors,
-              color: AppColors.floorBtnSelected,
-            ),
-            title: const Text(
-              '실시간 레이더 데이터 (MedicalRadar 허브)',
-              style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
-            ),
-            subtitle: Text(
-              _live ? '허브에서 1초마다 받은 값을 표시합니다.' : '저장된 측정 CSV를 재생합니다.',
-            ),
-            value: _live,
-            onChanged: (value) => _change(() => _live = value),
+        SwitchListTile(
+          key: const Key('live-source'),
+          contentPadding: EdgeInsets.zero,
+          secondary: const Icon(
+            Icons.sensors,
+            color: AppColors.floorBtnSelected,
           ),
+          title: const Text(
+            '실시간 레이더 데이터 (MedicalRadar 허브)',
+            style: AppType.strong,
+          ),
+          subtitle: Text(
+            _live ? '허브에서 1초마다 받은 값을 표시합니다.' : '저장된 측정 CSV를 재생합니다.',
+            style: _quiet,
+          ),
+          value: _live,
+          onChanged: (value) => _change(() => _live = value),
         ),
-        if (_live)
+        if (_live) ...[
+          const SizedBox(height: AppSpace.x12),
           TextField(
             key: const Key('hub-url'),
             controller: _hub,
             decoration: const InputDecoration(
               labelText: '대시보드 허브 URL',
               hintText: MonitorSettings.defaultHubUrl,
+              border: OutlineInputBorder(),
             ),
             onChanged: (_) => _change(() {}),
           ),
-        if (_live && _hub.text.trim().startsWith('https://')) ...[
-          const SizedBox(height: 10),
+        ],
+        if (_needsHubCode) ...[
+          const SizedBox(height: AppSpace.x12),
           TextField(
             key: const Key('hub-access-code'),
             controller: _hubCode,
@@ -475,7 +821,9 @@ class _GlobalSettingsState extends State<_GlobalSettings>
             decoration: InputDecoration(
               labelText: '허브 접속 코드',
               helperText:
-                  '허브 PC의 data\\api-tls\\dashboard-access-code.txt 에 있는 한 줄',
+                  r'허브 PC의 data\api-tls\dashboard-access-code.txt 에 있는 한 줄',
+              helperMaxLines: 2,
+              border: const OutlineInputBorder(),
               suffixIcon: IconButton(
                 tooltip: _showCode ? '코드 숨기기' : '코드 보기',
                 icon: Icon(_showCode ? Icons.visibility_off : Icons.visibility),
@@ -485,28 +833,188 @@ class _GlobalSettingsState extends State<_GlobalSettings>
             onChanged: (_) => _change(() {}),
           ),
         ],
-        const Divider(height: 22),
-        Material(
-          type: MaterialType.transparency,
-          child: SwitchListTile(
-            key: const Key('auto-update-switch'),
-            contentPadding: EdgeInsets.zero,
-            secondary: const Icon(
-              Icons.system_update_rounded,
-              color: AppColors.floorBtnSelected,
-            ),
-            title: const Text(
-              '새 버전 자동 설치',
-              style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
-            ),
-            subtitle: const Text(
-              '처리할 알림이 없을 때 1분 안내 후 설치하고 다시 켭니다. '
-              '끄면 [새 버전 업데이트] 버튼으로만 설치합니다.',
-            ),
-            value: _autoUpdate,
-            onChanged: (value) => _change(() => _autoUpdate = value),
+      ],
+    ),
+  );
+
+  Widget _moduleCards() => ListenableBuilder(
+    listenable: widget.controller,
+    builder: (context, _) {
+      final controller = widget.controller;
+      final enabled = controller.isLive;
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _moduleCard(
+            title: '무선 네트워크',
+            description: '등록된 모듈의 Wi-Fi 설정을 확인하고 일괄 변경합니다.',
+            label: '모듈 Wi-Fi',
+            icon: Icons.wifi,
+            onPressed: enabled
+                ? () => showModuleWifiBatch(context, controller)
+                : null,
+          ),
+          const SizedBox(height: AppSpace.x12),
+          _moduleCard(
+            key: const ValueKey('module-hub-address-entry'),
+            title: '연결할 허브',
+            description: '선택한 모듈이 접속하는 허브 주소를 확인하고 변경합니다.',
+            label: '모듈 허브 주소',
+            icon: Icons.dns_outlined,
+            onPressed: enabled
+                ? () => showModuleHubAddress(context, controller)
+                : null,
+          ),
+          const SizedBox(height: AppSpace.x12),
+          _notice(
+            Icons.info_outline,
+            enabled
+                ? '모듈 변경은 해당 창에서 적용하며 [설정 저장]과 별개입니다.'
+                : '모듈을 설정하려면 허브 연결 메뉴에서 실시간 레이더 데이터를 켜고 저장해 주세요.',
+          ),
+        ],
+      );
+    },
+  );
+
+  Widget _moduleCard({
+    Key? key,
+    required String title,
+    required String description,
+    required String label,
+    required IconData icon,
+    required VoidCallback? onPressed,
+  }) => _Panel(
+    child: Row(
+      children: [
+        _iconTile(icon),
+        const SizedBox(width: AppSpace.x12),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(title, style: AppType.strong),
+              Text(description, style: _quiet),
+            ],
           ),
         ),
+        const SizedBox(width: AppSpace.x12),
+        OutlinedButton.icon(
+          key: key,
+          onPressed: onPressed,
+          icon: const Icon(Icons.open_in_new, size: 17),
+          label: Text(label),
+        ),
+      ],
+    ),
+  );
+
+  Widget _programCards() => ListenableBuilder(
+    listenable: widget.controller,
+    builder: (context, _) {
+      final controller = widget.controller;
+      final release = controller.dashboardUpdate;
+      final liveError = controller.liveError;
+      final (label, ink, surface) = release != null
+          ? ('새 버전 있음', AppColors.brandInk, AppColors.tintSurface)
+          : !controller.isLive || liveError != null
+          ? ('허브 연결 필요', AppColors.statusGray, AppColors.awaySurface)
+          : ('설치 가능한 새 버전 없음', AppColors.statusGray, AppColors.awaySurface);
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _Panel(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Wrap(
+                  spacing: AppSpace.x12,
+                  runSpacing: AppSpace.x8,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    const Text('버전 정보', style: AppType.strong),
+                    _SettingsBadge(label: label, ink: ink, surface: surface),
+                  ],
+                ),
+                const SizedBox(height: AppSpace.x12),
+                Row(
+                  children: [
+                    Expanded(
+                      child: _version(
+                        '현재 대시보드 버전',
+                        controller.dashboardVersion ?? '알 수 없음',
+                      ),
+                    ),
+                    const SizedBox(width: AppSpace.x12),
+                    Expanded(
+                      child: _version('허브의 새 버전', release?.version ?? '—'),
+                    ),
+                  ],
+                ),
+                if (release != null) ...[
+                  if (release.note case final note?
+                      when note.trim().isNotEmpty) ...[
+                    const SizedBox(height: AppSpace.x12),
+                    Text(note, style: _quiet),
+                  ],
+                  const SizedBox(height: AppSpace.x12),
+                  FilledButton.tonalIcon(
+                    key: const ValueKey('settings-app-update'),
+                    onPressed: controller.installingUpdate
+                        ? null
+                        : () => showDashboardUpdateDialog(context, controller),
+                    icon: const Icon(Icons.download_rounded, size: 19),
+                    label: Text(
+                      controller.installingUpdate ? '업데이트 설치 중' : '새 버전 업데이트',
+                    ),
+                  ),
+                  if (_dirty.isNotEmpty) ...[
+                    const SizedBox(height: AppSpace.x8),
+                    const Text(
+                      '설치하면 프로그램이 다시 시작됩니다. 먼저 설정 변경사항을 저장해 주세요.',
+                      style: _quiet,
+                    ),
+                  ],
+                ],
+              ],
+            ),
+          ),
+          const SizedBox(height: AppSpace.x12),
+          _Panel(
+            child: SwitchListTile(
+              key: const Key('auto-update-switch'),
+              contentPadding: EdgeInsets.zero,
+              secondary: const Icon(
+                Icons.system_update_rounded,
+                color: AppColors.floorBtnSelected,
+              ),
+              title: const Text('새 버전 자동 설치', style: AppType.strong),
+              subtitle: const Text(
+                '처리할 알림이 없을 때 1분 안내 후 설치하고 다시 켭니다. '
+                '끄면 [새 버전 업데이트] 버튼으로만 설치합니다.',
+                style: _quiet,
+              ),
+              value: _autoUpdate,
+              onChanged: (value) => _change(() => _autoUpdate = value),
+            ),
+          ),
+        ],
+      );
+    },
+  );
+
+  Widget _version(String title, String value) => Container(
+    padding: const EdgeInsets.all(AppSpace.x12),
+    decoration: const BoxDecoration(
+      color: AppColors.subtleSurface,
+      borderRadius: BorderRadius.all(AppSpace.r8),
+    ),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(title, style: _quiet),
+        const SizedBox(height: AppSpace.x4),
+        Text(value, style: AppType.strong),
       ],
     ),
   );
@@ -611,7 +1119,12 @@ class _GlobalSettingsState extends State<_GlobalSettings>
       (sum, name) => sum + (f.bedCount(name) ?? 0),
     );
     return ListView(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.fromLTRB(
+        AppSpace.x24,
+        0,
+        AppSpace.x24,
+        AppSpace.x20,
+      ),
       children: [
         _Panel(
           child: Column(
@@ -686,7 +1199,6 @@ class _GlobalSettingsState extends State<_GlobalSettings>
                                 f.beds[room] = f.bulk;
                               }
                               f.bulkVersion++;
-                              f.edited = true;
                             }),
                       child: const Text('이 층에 일괄 적용'),
                     ),
@@ -706,7 +1218,6 @@ class _GlobalSettingsState extends State<_GlobalSettings>
                           f.beds[room]!,
                           (v) => _change(() {
                             f.beds[room] = v;
-                            f.edited = true;
                           }),
                         ),
                       ),
@@ -742,13 +1253,95 @@ class _Panel extends StatelessWidget {
   const _Panel({required this.child});
   final Widget child;
   @override
-  Widget build(BuildContext context) => Container(
-    padding: const EdgeInsets.all(18),
-    decoration: BoxDecoration(
-      color: Colors.white,
-      border: Border.all(color: AppColors.cardBorder),
-      borderRadius: BorderRadius.circular(14),
+  Widget build(BuildContext context) => Material(
+    color: AppColors.cardBg,
+    shape: const RoundedRectangleBorder(
+      side: BorderSide(color: AppColors.cardBorder),
+      borderRadius: BorderRadius.all(AppSpace.r12),
     ),
-    child: child,
+    clipBehavior: Clip.antiAlias,
+    child: Padding(padding: const EdgeInsets.all(18), child: child),
+  );
+}
+
+const _quiet = TextStyle(
+  fontSize: 14,
+  height: 1.45,
+  color: AppColors.textSecondary,
+);
+
+Widget _iconTile(IconData icon) => Container(
+  width: 44,
+  height: 44,
+  decoration: const BoxDecoration(
+    color: AppColors.tintSurface,
+    borderRadius: BorderRadius.all(AppSpace.r12),
+  ),
+  child: Icon(icon, color: AppColors.brandInk, size: 23),
+);
+
+Widget _notice(IconData icon, String message, {bool error = false}) {
+  final ink = error ? AppColors.statusRed : AppColors.brandInk;
+  return Container(
+    padding: const EdgeInsets.all(AppSpace.x12),
+    decoration: BoxDecoration(
+      color: error ? AppColors.riskSurface : AppColors.tintSurface,
+      borderRadius: const BorderRadius.all(AppSpace.r8),
+    ),
+    child: Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Icon(icon, size: 19, color: ink),
+        const SizedBox(width: AppSpace.x8),
+        Expanded(
+          child: Text(
+            message,
+            style: _quiet.copyWith(
+              color: ink,
+              fontWeight: error ? FontWeight.w700 : FontWeight.w500,
+            ),
+          ),
+        ),
+      ],
+    ),
+  );
+}
+
+class _SettingsBadge extends StatelessWidget {
+  const _SettingsBadge({
+    super.key,
+    required this.label,
+    required this.ink,
+    required this.surface,
+    this.icon,
+  });
+
+  final String label;
+  final Color ink;
+  final Color surface;
+  final IconData? icon;
+
+  @override
+  Widget build(BuildContext context) => DecoratedBox(
+    decoration: BoxDecoration(
+      color: surface,
+      borderRadius: const BorderRadius.all(AppSpace.r8),
+    ),
+    child: Padding(
+      padding: const EdgeInsets.symmetric(
+        horizontal: AppSpace.x8,
+        vertical: AppSpace.x4,
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (icon != null) ...[
+            Icon(icon, size: 16, color: ink),
+            const SizedBox(width: AppSpace.x4),
+          ],
+          Text(label, style: AppType.caption.copyWith(color: ink)),
+        ],
+      ),
+    ),
   );
 }

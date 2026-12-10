@@ -7,8 +7,10 @@ import 'package:rhc_monitor/services/hub_client.dart';
 import 'package:rhc_monitor/state/dashboard_controller.dart';
 import 'package:rhc_monitor/widgets/dashboard_toolbar.dart';
 import 'package:rhc_monitor/widgets/firmware_rollout_dialog.dart';
+import 'package:rhc_monitor/widgets/global_settings_dialog.dart';
 
-const _entry = ValueKey('dashboard-firmware-update');
+const _entry = ValueKey('settings-menu-firmware');
+const _runningBadge = ValueKey('settings-firmware-running');
 const _path = ValueKey('firmware-path');
 const _browse = ValueKey('firmware-find-file');
 const _review = ValueKey('firmware-review');
@@ -29,7 +31,7 @@ void main() {
         return _bin;
       },
     );
-    await _tap(tester, find.byKey(_entry));
+    await _openFirmware(tester);
     expect(tester.widget<FilledButton>(find.byKey(_review)).onPressed, isNull);
 
     await _tap(tester, find.byKey(_browse));
@@ -50,7 +52,7 @@ void main() {
     (tester) async {
       final controller = _RolloutController();
       await _dashboard(tester, controller, pickFile: () async => null);
-      await _tap(tester, find.byKey(_entry));
+      await _openFirmware(tester);
       await tester.enterText(find.byKey(_path), '"$_bin"');
       await tester.pumpAndSettle();
 
@@ -76,7 +78,7 @@ void main() {
         fail('A running rollout must not invoke the picker.');
       },
     );
-    await _tap(tester, find.byKey(_entry));
+    await _openFirmware(tester);
     expect(find.byKey(_browse), findsNothing);
     expect(find.byKey(_path), findsNothing);
     expect(find.text('업데이트 진행 중'), findsOneWidget);
@@ -87,7 +89,7 @@ void main() {
     (tester) async {
       final controller = _RolloutController();
       await _dashboard(tester, controller);
-      await _tap(tester, find.byKey(_entry));
+      await _openFirmware(tester);
 
       expect(find.textContaining('허브 등록 모듈 5개 · 접속 중 4개'), findsOneWidget);
       expect(
@@ -111,7 +113,13 @@ void main() {
       expect(find.textContaining('약 1분 동안 측정을 멈춥니다'), findsOneWidget);
       expect(find.text('radar-fw-2.7.1.bin'), findsOneWidget);
       expect(controller.startedPaths, isEmpty);
-      await _tap(tester, find.text('취소'));
+      await _tap(
+        tester,
+        find.descendant(
+          of: find.byType(AlertDialog),
+          matching: find.text('취소'),
+        ),
+      );
       expect(controller.startedPaths, isEmpty);
       await _tap(tester, find.byKey(_review));
       await _tap(tester, find.byKey(_confirm));
@@ -148,15 +156,15 @@ void main() {
     (tester) async {
       final controller = _RolloutController()..snapshot = _running;
       await _dashboard(tester, controller);
-      await _tap(tester, find.byKey(_entry));
+      await _openFirmware(tester);
       expect(find.text('업데이트 진행 중'), findsOneWidget);
       expect(find.byKey(_review), findsNothing);
-      await _tap(tester, find.text('닫기'));
+      await _tap(tester, find.byTooltip('전체 설정 닫기'));
 
       final before = controller.statusCalls;
       await tester.pump(const Duration(seconds: 2));
       expect(controller.statusCalls, before);
-      await _tap(tester, find.byKey(_entry));
+      await _openFirmware(tester);
       expect(controller.statusCalls, greaterThan(before));
       expect(find.text('업데이트 진행 중'), findsOneWidget);
       expect(controller.startedPaths, isEmpty);
@@ -185,7 +193,7 @@ void main() {
     (tester) async {
       final controller = _RolloutController();
       await _dashboard(tester, controller);
-      await _tap(tester, find.byKey(_entry));
+      await _openFirmware(tester);
       await tester.enterText(find.byKey(_path), _bin);
       await tester.pump();
       await _tap(tester, find.byKey(_review));
@@ -203,7 +211,7 @@ void main() {
     final controller = _RolloutController()
       ..readError = StateError('업데이트 상태를 확인할 수 없습니다.');
     await _dashboard(tester, controller);
-    await _tap(tester, find.byKey(_entry));
+    await _openFirmware(tester);
     expect(find.text('업데이트 상태를 확인할 수 없습니다.'), findsOneWidget);
     await tester.enterText(find.byKey(_path), _bin);
     await tester.pump();
@@ -217,23 +225,53 @@ void main() {
     expect(controller.startedPaths, [_bin]);
   });
 
-  testWidgets(
-    'compact dashboard exposes the firmware icon with an accessible label',
-    (tester) async {
-      final controller = _RolloutController();
-      await _dashboard(tester, controller, size: const Size(820, 760));
-      expect(find.byTooltip('펌웨어 업데이트'), findsOneWidget);
-      await _tap(tester, find.byKey(_entry));
-      expect(find.byKey(_path), findsOneWidget);
-    },
-  );
+  testWidgets('compact dashboard exposes firmware only inside settings', (
+    tester,
+  ) async {
+    final controller = _RolloutController();
+    await _dashboard(tester, controller, size: const Size(1024, 720));
+    expect(
+      find.byKey(const ValueKey('dashboard-firmware-update')),
+      findsNothing,
+    );
+    expect(find.byTooltip('펌웨어 업데이트'), findsNothing);
+    await _openFirmware(tester);
+    expect(find.widgetWithText(TextButton, '펌웨어 업데이트'), findsOneWidget);
+    expect(find.byKey(_path).hitTestable(), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('the menu tracks a running job across sections without saving', (
+    tester,
+  ) async {
+    final controller = _RolloutController()..snapshot = _running;
+    await _dashboard(tester, controller, size: const Size(1024, 720));
+    await _tap(tester, find.text('전체 설정'));
+    expect(find.byKey(_runningBadge).hitTestable(), findsOneWidget);
+    await _tap(tester, find.byKey(_entry));
+    await _tap(tester, find.byKey(const ValueKey('settings-menu-general')));
+    expect(find.byKey(_runningBadge).hitTestable(), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('firmware-status')).hitTestable(),
+      findsNothing,
+    );
+    expect(find.text('병원 정보'), findsOneWidget);
+
+    controller.snapshot = _stopped;
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pumpAndSettle();
+    expect(find.byKey(_runningBadge), findsNothing);
+    await _tap(tester, find.byKey(_entry));
+    expect(find.text('업데이트 중단'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets(
     'recorded playback explains why rollout is unavailable without calling the hub',
     (tester) async {
       final controller = _RolloutController(live: false);
       await _dashboard(tester, controller);
-      await _tap(tester, find.byKey(_entry));
+      await _openFirmware(tester);
       expect(find.textContaining('실시간 레이더 데이터를 켜 주세요.'), findsOneWidget);
       expect(find.byKey(_review), findsNothing);
       expect(controller.statusCalls, 0);
@@ -262,11 +300,10 @@ Future<void> _dashboard(
               alignment: Alignment.topCenter,
               child: DashboardToolbar(
                 onAlerts: () {},
-                onSettings: () {},
-                onFirmwareUpdate: () => showFirmwareRolloutDialog(
+                onSettings: () => showGlobalSettings(
                   context,
                   controller,
-                  pickFile: pickFile,
+                  pickFirmwareFile: pickFile,
                 ),
               ),
             ),
@@ -275,6 +312,11 @@ Future<void> _dashboard(
       ),
     ),
   );
+}
+
+Future<void> _openFirmware(WidgetTester tester) async {
+  await _tap(tester, find.text('전체 설정'));
+  await _tap(tester, find.byKey(_entry));
 }
 
 Future<void> _tap(WidgetTester tester, Finder finder) async {

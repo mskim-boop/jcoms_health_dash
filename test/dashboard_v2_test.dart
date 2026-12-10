@@ -641,12 +641,14 @@ void main() {
       await _tap(tester, find.text('설정 저장'));
       expect(find.text('병원 이름을 입력해 주세요.'), findsOneWidget);
       await enter('hospital-name', '  새솔요양병원 ');
+      await _tap(tester, find.byKey(const ValueKey('settings-menu-alert')));
       await enter('range-0-0', '80');
+      await _tap(tester, find.byKey(const ValueKey('settings-menu-general')));
       await _tap(tester, find.text('설정 저장'));
       expect(find.textContaining('심박의 낮은 쪽부터'), findsOneWidget);
       await enter('range-0-0', '50');
       await enter('range-1-3', '26');
-      await _tap(tester, find.text('층별 호실·침대'));
+      await _tap(tester, find.byKey(const ValueKey('settings-menu-beds')));
       await enter('rooms-2', '2');
       await enter('beds-202-0', '3');
       await _tap(tester, find.text('설정 저장'));
@@ -690,6 +692,71 @@ void main() {
     },
   );
 
+  testWidgets('settings retain drafts, route validation, and confirm closing', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(1024, 720));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final store = _MemoryStore();
+    final controller = _controller(store);
+    await tester.pumpWidget(RhcMonitorApp(createController: () => controller));
+    await tester.pumpAndSettle();
+
+    Finder key(String value) => find.byKey(ValueKey(value));
+    Future<void> select(String menu) =>
+        _tap(tester, key('settings-menu-$menu'));
+    Future<void> enter(String field, String value) async {
+      await tester.enterText(key(field), value);
+      await tester.pumpAndSettle();
+    }
+
+    await _tap(tester, find.text('전체 설정'));
+    await enter('hospital-name', '새봄요양병원');
+    await select('hub');
+    await _tap(tester, key('live-source'));
+    await enter('hub-url', 'not-a-url');
+    await select('app');
+    final autoUpdateBefore = controller.settings.autoUpdate;
+    await _tap(tester, key('auto-update-switch'));
+    expect(key('settings-dirty-general'), findsOneWidget);
+    expect(key('settings-dirty-hub'), findsOneWidget);
+    expect(key('settings-dirty-app'), findsOneWidget);
+    expect(find.text('3개 메뉴에 저장하지 않은 변경사항이 있습니다.'), findsOneWidget);
+
+    await _tap(tester, find.text('설정 저장'));
+    expect(find.text('실시간 데이터 연결'), findsOneWidget);
+    expect(find.textContaining('형식으로 입력해 주세요.'), findsOneWidget);
+    expect(
+      tester.widget<TextField>(key('hub-url')).controller!.text,
+      'not-a-url',
+    );
+    await enter('hub-url', 'https://192.0.2.10:8770');
+    await _tap(tester, find.text('설정 저장'));
+    expect(find.textContaining('다른 PC의 허브에는 허브 접속 코드가 필요합니다.'), findsOneWidget);
+    expect(key('hub-access-code').hitTestable(), findsOneWidget);
+
+    await _tap(tester, key('live-source'));
+    expect(key('settings-dirty-hub'), findsNothing);
+    expect(find.text('2개 메뉴에 저장하지 않은 변경사항이 있습니다.'), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.text('저장하지 않은 변경사항'), findsOneWidget);
+    await _tap(tester, find.text('계속 편집'));
+    await select('general');
+    expect(
+      tester.widget<TextField>(key('hospital-name')).controller!.text,
+      '새봄요양병원',
+    );
+    await _tap(tester, find.text('설정 저장'));
+    expect(find.byType(Dialog), findsNothing);
+    expect(controller.settings.hospitalName, '새봄요양병원');
+    expect(controller.settings.hubUrl, isNull);
+    expect(controller.settings.autoUpdate, !autoUpdateBefore);
+    expect((await store.loadSettings())?.hospitalName, '새봄요양병원');
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets(
     'Bulk edits and floor drafts are isolated, cancel discards them',
     (tester) async {
@@ -702,7 +769,7 @@ void main() {
       await tester.pumpAndSettle();
       Future<void> openFloor() async {
         await _tap(tester, find.text('전체 설정'));
-        await _tap(tester, find.text('층별 호실·침대'));
+        await _tap(tester, find.byKey(const ValueKey('settings-menu-beds')));
         await _tap(tester, find.byKey(const ValueKey('settings-floor')));
         await _tap(tester, find.text('1층').last);
       }
@@ -720,6 +787,8 @@ void main() {
       await _tap(tester, find.text('이 층에 일괄 적용'));
       expect(find.text('침대 총 6개'), findsOneWidget);
       await _tap(tester, find.text('취소'));
+      expect(find.text('저장하지 않은 변경사항'), findsOneWidget);
+      await _tap(tester, find.text('저장하지 않고 닫기'));
       expect(controller.roomsForFloor(1), isEmpty);
       await openFloor();
       await enter('rooms-1', '3');

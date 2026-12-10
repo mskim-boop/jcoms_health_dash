@@ -13,7 +13,6 @@ class DashboardToolbar extends StatelessWidget {
     required this.onAlerts,
     this.pendingAlertCount = 0,
     required this.onSettings,
-    required this.onFirmwareUpdate,
     this.dashboardUpdate,
     this.onDashboardUpdate,
     this.autoUpdateWaitsForAlerts = false,
@@ -23,7 +22,6 @@ class DashboardToolbar extends StatelessWidget {
   final VoidCallback onAlerts;
   final int pendingAlertCount;
   final VoidCallback onSettings;
-  final VoidCallback onFirmwareUpdate;
 
   /// Version of a newer dashboard build on the hub; shows the update button.
   final String? dashboardUpdate;
@@ -59,8 +57,6 @@ class DashboardToolbar extends StatelessWidget {
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, constraints) {
       final compact = constraints.maxWidth < 1200;
-      final pinFirmware =
-          constraints.maxWidth < 960 || (compact && dashboardUpdate != null);
       final controlHeight = compact ? 36.0 : 44.0;
       final controlText = compact ? AppType.caption : AppType.button;
       final alertColor = pendingAlertCount > 0
@@ -137,27 +133,6 @@ class DashboardToolbar extends StatelessWidget {
                       ],
                     ),
                   ),
-                  if (pinFirmware)
-                    IconButton.outlined(
-                      key: const ValueKey('dashboard-firmware-update'),
-                      tooltip: '펌웨어 업데이트',
-                      onPressed: onFirmwareUpdate,
-                      icon: const Icon(
-                        Icons.system_update_alt_rounded,
-                        size: 18,
-                      ),
-                    )
-                  else
-                    OutlinedButton.icon(
-                      key: const ValueKey('dashboard-firmware-update'),
-                      onPressed: onFirmwareUpdate,
-                      icon: const Icon(
-                        Icons.system_update_alt_rounded,
-                        size: 18,
-                      ),
-                      label: const Text('펌웨어 업데이트'),
-                      style: controlStyle,
-                    ),
                   OutlinedButton.icon(
                     onPressed: onSettings,
                     icon: const Icon(Icons.settings_outlined, size: 20),
