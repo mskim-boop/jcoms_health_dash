@@ -517,6 +517,12 @@ class HubClient {
     if (message.contains('may not use this hub')) {
       return '이 PC는 허브 사용이 허용되지 않았습니다. 허브를 --api-allow에 이 PC 주소를 넣어 다시 시작해 주세요.';
     }
+    if (message.contains('wrong or missing hub access code')) {
+      return '허브 접속 코드가 맞지 않습니다. 허브 PC의 data\\api-tls\\dashboard-access-code.txt 한 줄을 전체 설정에 다시 붙여 넣어 주세요.';
+    }
+    if (message.contains('use https://')) {
+      return '다른 PC의 허브에는 https://로 접속하세요. 전체 설정의 허브 주소를 https://로 바꾸고 허브 접속 코드를 넣어 주세요.';
+    }
     if (message.startsWith('geometry')) {
       return '침대 배치 값이 올바르지 않습니다. 기본값으로 되돌린 뒤 다시 배치해 주세요.';
     }
