@@ -102,10 +102,12 @@ class _AlertHistoryState extends State<AlertHistory> {
           foregroundColor: selected
               ? AppColors.floorBtnSelected
               : AppColors.textPrimary,
-          backgroundColor: selected ? AppColors.cardBg : Colors.transparent,
+          backgroundColor: selected
+              ? AppColors.cardBg
+              : AppColors.subtleSurface,
           side: selected ? const BorderSide(color: AppColors.cardBorder) : null,
           textStyle: TextStyle(
-            fontFamily: 'NotoSansKR',
+            fontFamily: AppType.family,
             fontWeight: selected ? FontWeight.w800 : FontWeight.w500,
           ),
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
@@ -189,9 +191,10 @@ class _AlertHistoryState extends State<AlertHistory> {
               child: Column(
                 children: [
                   const _HistoryHeader(),
-                  for (final alert
-                      in alerts.skip(page * _pageSize).take(_pageSize))
+                  for (final (index, alert)
+                      in alerts.skip(page * _pageSize).take(_pageSize).indexed)
                     _HistoryLine(
+                      alternate: index.isOdd,
                       condition: alert.level == VitalLevel.red
                           ? BedCondition.danger
                           : BedCondition.caution,
@@ -234,6 +237,7 @@ class _AlertHistoryState extends State<AlertHistory> {
           }
           final entry = journal[journal.length + 1 - index];
           final line = _HistoryLine(
+            alternate: index.isOdd,
             condition: _journalCondition(entry),
             patient: '${entry['bed']}호 · ${entry['patient']}',
             reason: entry['reason']?.toString() ?? '',
@@ -324,7 +328,7 @@ class _HistorySummary extends StatelessWidget {
 
 const _columnHeaderStyle = TextStyle(
   color: AppColors.floorBtnSelected,
-  fontSize: 13,
+  fontSize: 15,
   fontWeight: FontWeight.w700,
 );
 
@@ -335,7 +339,7 @@ class _HistoryHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => ColoredBox(
-    color: AppColors.cardBorder,
+    color: AppColors.tintSurface,
     child: _HistoryColumns(
       isHeader: true,
       stage: const Text('단계', style: _columnHeaderStyle),
@@ -356,8 +360,10 @@ class _HistoryLine extends StatelessWidget {
     required this.reason,
     required this.time,
     this.action,
+    required this.alternate,
   });
 
+  final bool alternate;
   final BedCondition? condition;
   final String patient;
   final String reason;
@@ -367,32 +373,28 @@ class _HistoryLine extends StatelessWidget {
   @override
   Widget build(BuildContext context) => AlertSeveritySurface(
     condition: condition,
-    child: DecoratedBox(
-      decoration: const BoxDecoration(
-        border: Border(bottom: BorderSide(color: AppColors.cardBorder)),
+    alternate: alternate,
+    child: _HistoryColumns(
+      stage: AlertSeverityLabel(condition),
+      patient: Text(
+        patient,
+        style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
       ),
-      child: _HistoryColumns(
-        stage: AlertSeverityLabel(condition),
-        patient: Text(
-          patient,
-          style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
-        ),
-        detail: AlertReasonText(reason.isEmpty ? '—' : reason),
-        time: Text(
-          time == null ? '시각 확인 불가' : _alertTime.format(time!),
-          style: alertTimeStyle,
-        ),
-        action: action == null
-            ? null
-            : Text(
-                action!,
-                style: const TextStyle(
-                  color: AppColors.floorBtnSelected,
-                  fontSize: 14,
-                  fontWeight: FontWeight.w700,
-                ),
+      detail: AlertReasonText(reason.isEmpty ? '—' : reason),
+      time: Text(
+        time == null ? '시각 확인 불가' : _alertTime.format(time!),
+        style: alertTimeStyle,
+      ),
+      action: action == null
+          ? null
+          : Text(
+              action!,
+              style: const TextStyle(
+                color: AppColors.floorBtnSelected,
+                fontSize: 14,
+                fontWeight: FontWeight.w700,
               ),
-      ),
+            ),
     ),
   );
 }
@@ -442,18 +444,19 @@ class _HistoryColumns extends StatelessWidget {
         );
       }
       return Container(
-        constraints: BoxConstraints(minHeight: isHeader ? 35 : 40),
+        constraints: BoxConstraints(minHeight: isHeader ? 44 : 48),
         padding: const EdgeInsets.fromLTRB(15, 4, 14, 4),
         child: Row(
           children: [
-            SizedBox(width: 96, child: stage),
-            Expanded(flex: 3, child: patient),
-            const SizedBox(width: 10),
-            Expanded(flex: 5, child: detail),
-            const SizedBox(width: 12),
             SizedBox(width: 178, child: time),
+            const SizedBox(width: AppSpace.x12),
+            Expanded(flex: 4, child: patient),
+            const SizedBox(width: AppSpace.x12),
             if (action case final actionCell)
               SizedBox(width: 142, child: actionCell),
+            Expanded(flex: 5, child: detail),
+            const SizedBox(width: AppSpace.x12),
+            SizedBox(width: 96, child: stage),
           ],
         ),
       );

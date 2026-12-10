@@ -5,31 +5,58 @@ import '../models/bed.dart';
 import '../models/monitor_settings.dart';
 import '../models/vital_level.dart';
 import '../models/vital_row.dart';
+import '../theme/app_theme.dart';
 
 enum BedCondition {
-  danger('위험', Icons.error_rounded, Color(0xFFAA2735), Color(0xFFFDECEF)),
-  caution('주의', Icons.warning_rounded, Color(0xFF8D4D05), Color(0xFFFFF2DE)),
+  danger(
+    '위험',
+    Icons.error_rounded,
+    AppColors.statusRed,
+    AppColors.riskSurface,
+    AppColors.riskBorder,
+  ),
+  caution(
+    '주의',
+    Icons.warning_rounded,
+    AppColors.statusOrange,
+    AppColors.watchSurface,
+    AppColors.watchBorder,
+  ),
   normal(
     '정상',
     Icons.monitor_heart_rounded,
-    Color(0xFF126649),
-    Color(0xFFE5F5EC),
+    AppColors.statusGreen,
+    AppColors.okSurface,
+    AppColors.okBorder,
   ),
-  absent('부재', Icons.person_off_rounded, Color(0xFF4D5E83), Color(0xFFEBEFF8)),
+  absent(
+    '부재',
+    Icons.person_off_rounded,
+    AppColors.statusGray,
+    AppColors.awaySurface,
+    AppColors.awayBorder,
+  ),
   pending(
     '측정 대기',
     Icons.sensors_off_rounded,
-    Color(0xFF135E85),
-    Color(0xFFE6F2FA),
+    AppColors.waitInk,
+    AppColors.waitSurface,
+    AppColors.waitBorder,
   ),
-  vacant('미배정', Icons.bed_rounded, Color(0xFF515A6C), Color(0xFFEFF1F5));
+  vacant(
+    '미배정',
+    Icons.bed_rounded,
+    AppColors.statusVacant,
+    AppColors.emptySurface,
+    AppColors.emptyBorder,
+  );
 
-  const BedCondition(this.label, this.icon, this.color, this.tint);
-
+  const BedCondition(this.label, this.icon, this.color, this.tint, this.border);
   final String label;
   final IconData icon;
   final Color color;
   final Color tint;
+  final Color border;
 }
 
 class DashboardBed {

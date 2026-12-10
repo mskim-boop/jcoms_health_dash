@@ -4,10 +4,10 @@ import '../theme/app_theme.dart';
 import 'dashboard_bed.dart';
 
 const alertTimeStyle = TextStyle(
-  color: AppColors.textPrimary,
+  color: AppColors.textSecondary,
   fontSize: 14,
   fontWeight: FontWeight.w500,
-  fontFeatures: [FontFeature.tabularFigures()],
+  fontFeatures: AppType.tabular,
 );
 
 class AlertSeverityLabel extends StatelessWidget {
@@ -29,7 +29,7 @@ class AlertSeverityLabel extends StatelessWidget {
       child: DecoratedBox(
         decoration: BoxDecoration(
           color: condition.tint,
-          borderRadius: BorderRadius.circular(8),
+          borderRadius: const BorderRadius.all(AppSpace.r8),
         ),
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
@@ -62,46 +62,53 @@ class AlertSeveritySurface extends StatelessWidget {
     required this.condition,
     required this.child,
     this.strong = false,
+    this.alternate = false,
   });
 
   final BedCondition? condition;
   final Widget child;
   final bool strong;
+  final bool alternate;
 
   @override
   Widget build(BuildContext context) {
-    final condition = this.condition;
-    final accent = switch (condition) {
-      BedCondition.danger => AppColors.statusRed,
-      BedCondition.caution => AppColors.statusOrange,
-      BedCondition.normal => AppColors.statusGreen,
-      _ => AppColors.cardBorder,
-    };
-    final background = condition?.tint ?? AppColors.cardBg;
-    final row = DecoratedBox(
-      decoration: BoxDecoration(
-        color: strong
-            ? background
-            : Color.lerp(AppColors.cardBg, background, .3),
-        border: Border(
-          left: BorderSide(color: accent, width: strong ? 5 : 3),
+    if (!strong) {
+      return DecoratedBox(
+        decoration: BoxDecoration(
+          color: alternate ? AppColors.subtleSurface : AppColors.cardBg,
+          border: const Border(bottom: BorderSide(color: AppColors.cardBorder)),
         ),
+        child: child,
+      );
+    }
+    final condition = this.condition;
+    final risk = condition == BedCondition.danger;
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: risk ? AppColors.riskSurface : AppColors.subtleSurface,
+        border: Border.all(
+          color: risk ? AppColors.riskBorder : AppColors.cardBorder,
+        ),
+        borderRadius: const BorderRadius.all(AppSpace.r12),
       ),
       child: child,
     );
-    return strong
-        ? ClipRRect(borderRadius: BorderRadius.circular(12), child: row)
-        : row;
   }
 }
 
 final _readingValue = RegExp(r'([+-]?\d+(?:\.\d+)?)( (?:BPM|RPM)\b)');
 
 class AlertReasonText extends StatelessWidget {
-  const AlertReasonText(this.reason, {super.key, this.fontSize = 15});
+  const AlertReasonText(
+    this.reason, {
+    super.key,
+    this.fontSize = 15,
+    this.color = AppColors.textPrimary,
+  });
 
   final String reason;
   final double fontSize;
+  final Color color;
 
   @override
   Widget build(BuildContext context) {
@@ -122,7 +129,7 @@ class AlertReasonText extends StatelessWidget {
     return Text.rich(
       TextSpan(children: spans),
       style: TextStyle(
-        color: AppColors.textPrimary,
+        color: color,
         fontSize: fontSize,
         fontWeight: FontWeight.w500,
         height: 1.22,

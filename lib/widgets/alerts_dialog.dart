@@ -23,6 +23,7 @@ Future<Bed?> showAlertsDialog(
   required bool openPending,
 }) => showDialog<Bed>(
   context: context,
+  barrierColor: AppColors.modalVeil.withValues(alpha: .58),
   builder: (context) {
     const maxHeight = 840.0;
     // Keep the header and tabs in place when live updates change the list size.
@@ -33,14 +34,14 @@ Future<Bed?> showAlertsDialog(
     return Dialog(
       alignment: Alignment.topCenter,
       insetPadding: EdgeInsets.fromLTRB(20, top, 20, 20),
-      backgroundColor: AppColors.pageBg,
+      backgroundColor: AppColors.cardBg,
       clipBehavior: Clip.antiAlias,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+      shape: AppSpace.panelShape,
       child: ConstrainedBox(
         key: const ValueKey('alerts-dialog-panel'),
         constraints: const BoxConstraints(maxHeight: maxHeight),
         child: SizedBox(
-          width: 1100,
+          width: MediaQuery.sizeOf(context).width < 1200 ? 984 : 1520,
           child: _AlertsDialog(
             controller: controller,
             openPending: openPending,
@@ -50,6 +51,9 @@ Future<Bed?> showAlertsDialog(
     );
   },
 );
+
+double _compactInset(BuildContext context) =>
+    MediaQuery.sizeOf(context).width < 1200 ? AppSpace.x16 : AppSpace.x24;
 
 enum _AlertTab { pending, history }
 
@@ -133,101 +137,91 @@ class _AlertsDialogState extends State<_AlertsDialog> {
     },
   );
 
-  Widget _header(int count) => DecoratedBox(
-    decoration: const BoxDecoration(
-      color: AppColors.cardBg,
-      border: Border(bottom: BorderSide(color: AppColors.cardBorder)),
-    ),
-    child: Padding(
-      padding: const EdgeInsets.fromLTRB(24, 12, 24, 1),
-      child: Column(
-        children: [
-          Row(
+  Widget _header(int count) {
+    final compact = MediaQuery.sizeOf(context).width < 1200;
+    final inset = compact ? AppSpace.x16 : AppSpace.x24;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Container(
+          constraints: BoxConstraints(minHeight: compact ? 64 : 84),
+          color: AppColors.sidebarActiveBg,
+          padding: EdgeInsets.symmetric(
+            horizontal: inset,
+            vertical: AppSpace.x8,
+          ),
+          child: Row(
             children: [
-              Container(
-                width: 38,
-                height: 38,
-                alignment: Alignment.center,
-                decoration: BoxDecoration(
-                  color: AppColors.pageBg,
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                child: const Icon(
-                  Icons.notifications_outlined,
-                  color: AppColors.floorBtnSelected,
-                ),
+              const Icon(
+                Icons.notifications_outlined,
+                color: AppColors.sidebarTextActive,
+                size: 26,
               ),
-              const SizedBox(width: 12),
+              const SizedBox(width: AppSpace.x12),
               Expanded(
                 child: Semantics(
                   header: true,
-                  child: const Text(
+                  child: Text(
                     '전체 층 알림',
-                    style: TextStyle(fontSize: 24, fontWeight: FontWeight.w800),
+                    style: (compact ? AppType.section : AppType.title).copyWith(
+                      color: AppColors.sidebarTextActive,
+                    ),
                   ),
                 ),
               ),
               IconButton(
                 tooltip: '닫기',
                 onPressed: () => Navigator.pop(context),
+                style: IconButton.styleFrom(
+                  foregroundColor: AppColors.sidebarTextActive,
+                  backgroundColor: AppColors.sidebarBg,
+                  minimumSize: const Size.square(44),
+                ),
                 icon: const Icon(Icons.close_rounded),
               ),
             ],
           ),
-          const SizedBox(height: 6),
-          Row(
+        ),
+        Padding(
+          padding: EdgeInsets.fromLTRB(inset, AppSpace.x12, inset, AppSpace.x8),
+          child: Wrap(
+            spacing: AppSpace.x8,
+            runSpacing: AppSpace.x4,
             children: [
               _tabButton(
                 _AlertTab.pending,
                 '처리할 알림 $count',
                 Icons.assignment_late_outlined,
               ),
-              const SizedBox(width: 8),
               _tabButton(_AlertTab.history, '알림 이력', Icons.history_rounded),
             ],
           ),
-        ],
-      ),
-    ),
-  );
+        ),
+      ],
+    );
+  }
 
   Widget _tabButton(_AlertTab tab, String label, IconData icon) {
     final selected = _tab == tab;
-    final foreground = selected
-        ? AppColors.floorBtnSelected
-        : AppColors.textPrimary;
-    return Expanded(
-      child: Semantics(
-        selected: selected,
-        child: DecoratedBox(
-          position: DecorationPosition.foreground,
-          decoration: BoxDecoration(
-            border: Border(
-              bottom: BorderSide(
-                color: selected ? foreground : Colors.transparent,
-                width: 3,
-              ),
-            ),
+    return Semantics(
+      selected: selected,
+      child: TextButton.icon(
+        onPressed: () => setState(() => _tab = tab),
+        style: TextButton.styleFrom(
+          minimumSize: const Size(0, 44),
+          foregroundColor: selected
+              ? AppColors.brandInk
+              : AppColors.textSecondary,
+          backgroundColor: selected
+              ? AppColors.tintSurface
+              : AppColors.subtleSurface,
+          side: BorderSide(
+            color: selected ? AppColors.floorBtnSelected : AppColors.cardBorder,
           ),
-          child: TextButton.icon(
-            onPressed: () => setState(() => _tab = tab),
-            style: TextButton.styleFrom(
-              minimumSize: const Size(0, 48),
-              foregroundColor: foreground,
-              backgroundColor: selected ? AppColors.pageBg : null,
-              shape: const RoundedRectangleBorder(
-                borderRadius: BorderRadius.vertical(top: Radius.circular(10)),
-              ),
-              textStyle: TextStyle(
-                fontFamily: 'NotoSansKR',
-                fontSize: 15,
-                fontWeight: selected ? FontWeight.w800 : FontWeight.w500,
-              ),
-            ),
-            icon: Icon(icon, size: 19),
-            label: Text(label),
-          ),
+          textStyle: AppType.button,
         ),
+        icon: Icon(icon, size: 19),
+        label: Text(label),
       ),
     );
   }
@@ -256,9 +250,14 @@ class _AlertsDialogState extends State<_AlertsDialog> {
         controller: _pendingScroll,
         key: const ValueKey('alert-pending-list'),
         shrinkWrap: true,
-        padding: const EdgeInsets.fromLTRB(24, 15, 24, 18),
+        padding: EdgeInsets.fromLTRB(
+          _compactInset(context),
+          AppSpace.x8,
+          _compactInset(context),
+          AppSpace.x16,
+        ),
         itemCount: readings.length,
-        separatorBuilder: (_, _) => const SizedBox(height: 8),
+        separatorBuilder: (_, _) => const SizedBox(height: AppSpace.x12),
         itemBuilder: (context, index) {
           final reading = readings[index];
           return _PendingAlertCard(
@@ -429,16 +428,13 @@ class _PendingAlertCard extends StatelessWidget {
       children: [
         Text(
           '${reading.bed.label}호 · ${reading.bed.name}',
-          style: const TextStyle(
-            fontSize: 20,
-            fontWeight: FontWeight.w800,
-            height: 1.2,
-          ),
+          style: AppType.loud,
         ),
         const SizedBox(height: 4),
         AlertReasonText(
           reasons.isEmpty ? '현재 측정 경보 없음' : reasons,
-          fontSize: 17,
+          fontSize: 18,
+          color: reading.status.color,
         ),
         if (time != null || disposition != null) ...[
           const SizedBox(height: 5),
@@ -473,7 +469,10 @@ class _PendingAlertCard extends StatelessWidget {
       condition: reading.status,
       strong: true,
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 12, 14, 12),
+        padding: const EdgeInsets.symmetric(
+          horizontal: AppSpace.x16,
+          vertical: AppSpace.x12,
+        ),
         child: LayoutBuilder(
           builder: (context, constraints) {
             final wide =
@@ -551,7 +550,7 @@ class _PendingActions extends StatelessWidget {
               child: Text(action),
             ),
         ],
-        builder: (context, menu, _) => TextButton(
+        builder: (context, menu, _) => OutlinedButton(
           onPressed: onAction == null
               ? null
               : () {
@@ -561,7 +560,7 @@ class _PendingActions extends StatelessWidget {
                     menu.open();
                   }
                 },
-          style: TextButton.styleFrom(
+          style: OutlinedButton.styleFrom(
             minimumSize: _touchSize,
             visualDensity: VisualDensity.standard,
             foregroundColor: AppColors.floorBtnSelected,
@@ -586,7 +585,7 @@ class _PendingActions extends StatelessWidget {
           backgroundColor: AppColors.floorBtnSelected,
           foregroundColor: Colors.white,
           textStyle: const TextStyle(
-            fontFamily: 'NotoSansKR',
+            fontFamily: AppType.family,
             fontSize: 14,
             fontWeight: FontWeight.w700,
           ),
