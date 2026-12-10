@@ -377,7 +377,7 @@ class _GlobalSettingsState extends State<_GlobalSettings>
                   child: Text(
                     _error!,
                     style: const TextStyle(
-                      color: Color(0xFF951D32),
+                      color: AppColors.statusRed,
                       fontWeight: FontWeight.w700,
                     ),
                   ),
@@ -565,23 +565,23 @@ class _GlobalSettingsState extends State<_GlobalSettings>
           if (range == null)
             const Text(
               '0 이상의 숫자로 낮은 위험 < 정상 하한 ≤ 정상 상한 < 높은 위험 순서로 입력해 주세요.',
-              style: TextStyle(color: Color(0xFF951D32)),
+              style: TextStyle(color: AppColors.statusRed),
             )
           else ...[
             _band(
               '위험',
               '${_number(range.lowDanger)} 미만 또는 ${_number(range.highDanger)} 초과',
-              const Color(0xFF94263B),
+              AppColors.statusRed,
             ),
             _band(
               '주의',
               '${_number(range.lowDanger)} 이상 ${_number(range.lowNormal)} 미만 또는 ${_number(range.highNormal)} 초과 ${_number(range.highDanger)} 이하',
-              const Color(0xFF845009),
+              AppColors.statusOrange,
             ),
             _band(
               '정상',
               '${_number(range.lowNormal)} 이상 ${_number(range.highNormal)} 이하',
-              const Color(0xFF1B624A),
+              AppColors.statusGreen,
             ),
           ],
         ],

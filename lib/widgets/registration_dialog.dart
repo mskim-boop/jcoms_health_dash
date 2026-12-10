@@ -435,11 +435,11 @@ class _BedSettingsDialogState extends State<BedSettingsDialog>
   }
 
   // ---- 화면 ----
-  static const _muted = Color(0xFF566176);
-  static const _blueTint = Color(0xFFEDF2FF);
-  static const _greenInk = Color(0xFF216342);
-  static const _redInk = Color(0xFFAD2525);
-  static const _amberInk = Color(0xFF825214);
+  static const _muted = AppColors.textSecondary;
+  static const _blueTint = AppColors.tintSurface;
+  static const _greenInk = AppColors.statusGreen;
+  static const _redInk = AppColors.statusRed;
+  static const _amberInk = AppColors.statusOrange;
   static const _patientTab = 0;
   static const _learningTab = 1;
   static const _gap = SizedBox(height: 12);
@@ -1046,11 +1046,11 @@ class _BedSettingsDialogState extends State<BedSettingsDialog>
     counterText: '',
     isDense: true,
     filled: true,
-    fillColor: const Color(0xFFF9FBFE),
+    fillColor: AppColors.subtleSurface,
     contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
     enabledBorder: OutlineInputBorder(
       borderRadius: BorderRadius.circular(8),
-      borderSide: const BorderSide(color: Color(0xFFCCD6E5)),
+      borderSide: const BorderSide(color: AppColors.cardBorder),
     ),
     focusedBorder: OutlineInputBorder(
       borderRadius: BorderRadius.circular(8),
@@ -1162,10 +1162,10 @@ class _BedSettingsDialogState extends State<BedSettingsDialog>
         emptySelectionAllowed: true,
         showSelectedIcon: false,
         style: SegmentedButton.styleFrom(
-          backgroundColor: const Color(0xFFF9FBFE),
+          backgroundColor: AppColors.subtleSurface,
           selectedBackgroundColor: _blueTint,
           selectedForegroundColor: AppColors.floorBtnSelected,
-          side: const BorderSide(color: Color(0xFFCCD6E5)),
+          side: const BorderSide(color: AppColors.cardBorder),
           padding: const EdgeInsets.symmetric(horizontal: 6),
         ),
         onSelectionChanged: _busy ? null : onChanged,
@@ -1280,7 +1280,7 @@ class _BedSettingsDialogState extends State<BedSettingsDialog>
             _badge(
               online ? '수신 중' : '연결 안 됨',
               online ? _greenInk : _muted,
-              online ? const Color(0xFFE7F6EE) : AppColors.pageBg,
+              online ? AppColors.okSurface : AppColors.pageBg,
             ),
             if (since != null)
               Text('설치 일시  ${_shortDate(since)}', style: _small),
@@ -1619,7 +1619,7 @@ class _BedSettingsDialogState extends State<BedSettingsDialog>
         '감지 구역에서 나가세요',
         '1 / 3  준비',
         _amberInk,
-        const Color(0xFFFFF5E2),
+        AppColors.watchSurface,
         Icons.directions_walk,
       ),
       'capturing' => (
@@ -1647,14 +1647,14 @@ class _BedSettingsDialogState extends State<BedSettingsDialog>
         '배경 학습 완료',
         '새 프로필 적용됨',
         _greenInk,
-        const Color(0xFFE7F6EE),
+        AppColors.okSurface,
         Icons.check_circle_outline,
       ),
       'failed' => (
         '배경 학습 실패',
         '다시 시도 가능',
         _redInk,
-        const Color(0xFFFFEBEB),
+        AppColors.riskSurface,
         Icons.error_outline,
       ),
       _ => (

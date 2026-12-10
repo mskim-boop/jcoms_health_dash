@@ -465,12 +465,12 @@ void main() {
       expect(within('201-2', find.text('빈 공간')), findsOneWidget);
       expect(within('201-2', find.text('환자 미등록')), findsOneWidget);
       expect(within('201-6', find.text('측정 대기')), findsOneWidget);
-      expect(tileColor('201-4', '심박'), const Color(0xFFE9EEF6));
-      expect(tileColor('201-1', '심박'), const Color(0xFFDDF2EB));
-      expect(tileColor('201-3', '심박 위험'), const Color(0xFFF8BEC8));
-      expect(tileColor('201-3', '호흡'), const Color(0xFFE9EEF6));
-      expect(tileColor('201-5', '호흡 주의'), const Color(0xFFFCDB8B));
-      expect(tileColor('201-5', '심박'), const Color(0xFFE9EEF6));
+      expect(tileColor('201-4', '심박'), const Color(0xFFF5F7FB));
+      expect(tileColor('201-1', '심박'), const Color(0xFFF5F7FB));
+      expect(tileColor('201-3', '심박 위험'), const Color(0xFFFDECEF));
+      expect(tileColor('201-3', '호흡'), const Color(0xFFF5F7FB));
+      expect(tileColor('201-5', '호흡 주의'), const Color(0xFFFFF2E1));
+      expect(tileColor('201-5', '심박'), const Color(0xFFF5F7FB));
       expect(within('201-7', find.text('낙상 주의')), findsOneWidget);
 
       await _tap(tester, find.widgetWithText(ChoiceChip, '부재'));
@@ -480,6 +480,45 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     },
   );
+
+  for (final size in [const Size(1024, 720), const Size(1920, 1080)]) {
+    testWidgets('A layout places beds and alert controls at $size', (
+      tester,
+    ) async {
+      await tester.binding.setSurfaceSize(size);
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await tester.pumpWidget(
+        RhcMonitorApp(createController: () => _controller(_MemoryStore())),
+      );
+      await tester.pumpAndSettle();
+
+      Rect bed(String label) => tester.getRect(find.byKey(ValueKey(label)));
+      expect(bed('201-1').top, bed('201-2').top);
+      expect(bed('201-1').right, lessThan(bed('201-2').left));
+      if (size.width == 1024) {
+        expect(bed('201-3').left, bed('201-1').left);
+        expect(bed('201-3').top, greaterThan(bed('201-1').bottom));
+        expect(bed('201-4').bottom, lessThanOrEqualTo(size.height));
+      } else {
+        expect(bed('201-1').top, bed('201-4').top);
+        expect(bed('201-4').right, lessThan(size.width));
+      }
+
+      await _tap(tester, find.text('알림'));
+      final panel = tester.getRect(
+        find.byKey(const ValueKey('alerts-dialog-panel')),
+      );
+      expect(panel.left, greaterThan(0));
+      expect(panel.right, lessThanOrEqualTo(size.width));
+      expect(panel.bottom, lessThanOrEqualTo(size.height));
+      expect(find.text('조치완료').hitTestable(), findsWidgets);
+      await _tap(tester, find.text('추가 조치').first);
+      expect(find.text('지속관찰').hitTestable(), findsOneWidget);
+      expect(find.text('30분 후 다시 확인').hitTestable(), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox());
+    });
+  }
 
   testWidgets('Priority list locates an off-floor bed on its actual page', (
     tester,

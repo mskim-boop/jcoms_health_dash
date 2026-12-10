@@ -638,7 +638,10 @@ class _StartConfirmation extends StatelessWidget {
   Widget build(BuildContext context) => AlertDialog(
     backgroundColor: AppColors.cardBg,
     surfaceTintColor: Colors.transparent,
-    icon: const Icon(Icons.warning_amber_rounded, color: Color(0xFF9A4E0D)),
+    icon: const Icon(
+      Icons.warning_amber_rounded,
+      color: AppColors.statusOrange,
+    ),
     title: const Text('병원 전체 펌웨어를 업데이트할까요?'),
     content: ConstrainedBox(
       constraints: const BoxConstraints(maxWidth: 490),
@@ -784,12 +787,12 @@ const _label = TextStyle(
 const _secondary = TextStyle(
   fontSize: 13,
   height: 1.5,
-  color: Color(0xFF4F5C72),
+  color: AppColors.textSecondary,
 );
-const _neutral = (Color(0xFF43526D), Color(0xFFEFF3F9));
-const _ok = (Color(0xFF186347), Color(0xFFE4F4EB));
-const _info = (Color(0xFF003A92), Color(0xFFE8EFFF));
-const _warn = (Color(0xFF8A4010), Color(0xFFFFEDD9));
+const _neutral = (AppColors.textSecondary, AppColors.pageBg);
+const _ok = (AppColors.statusGreen, AppColors.okSurface);
+const _info = (AppColors.brandInk, AppColors.tintSurface);
+const _warn = (AppColors.statusOrange, AppColors.watchSurface);
 
 Widget _surface(
   List<Widget> children, {

@@ -86,8 +86,8 @@ class DashboardUpdateBanner extends StatelessWidget {
           width: 38,
           height: 38,
           decoration: BoxDecoration(
-            color: blue.withValues(alpha: 0.12),
-            borderRadius: BorderRadius.circular(9),
+            color: AppColors.cardBg,
+            borderRadius: const BorderRadius.all(AppSpace.r8),
           ),
           child: Icon(Icons.system_update_rounded, color: blue, size: 22),
         ),
@@ -123,9 +123,9 @@ class DashboardUpdateBanner extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
       decoration: BoxDecoration(
-        color: Color.alphaBlend(blue.withValues(alpha: 0.05), AppColors.cardBg),
-        border: Border.all(color: blue.withValues(alpha: 0.28)),
-        borderRadius: BorderRadius.circular(14),
+        color: AppColors.tintSurface,
+        border: Border.all(color: AppColors.strongBorder),
+        borderRadius: const BorderRadius.all(AppSpace.r12),
       ),
       child: LayoutBuilder(
         builder: (context, constraints) {
