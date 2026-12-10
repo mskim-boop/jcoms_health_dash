@@ -1,6 +1,8 @@
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
+// Keep the same Material components as the dashboard.
+// ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -12,6 +14,7 @@ import 'dashboard_update_dialog.dart';
 import 'firmware_rollout_dialog.dart';
 import 'module_hub_address_dialog.dart';
 import 'module_wifi_dialog.dart';
+import 'settings_range_slider.dart';
 
 Future<void> showGlobalSettings(
   BuildContext context,
@@ -129,10 +132,10 @@ class _FloorDraft {
 }
 
 enum _Section {
-  general(
-    '일반',
-    '병원 정보',
-    '대시보드에 표시할 병원 이름을 설정합니다.',
+  hospital(
+    '병원·병상',
+    '병원 정보 및 병상 구성',
+    '병원 이름과 층별 호실·침대를 설정합니다.',
     Icons.local_hospital_outlined,
   ),
   alert(
@@ -141,7 +144,6 @@ enum _Section {
     '저장하면 모든 층의 카드, 처리할 알림과 알림 이력을 이 범위로 판정합니다.',
     Icons.monitor_heart_outlined,
   ),
-  beds('병상 구성', '층별 호실·침대', '층을 선택한 뒤 호실과 침대 개수를 변경합니다.', Icons.bed_outlined),
   hub('허브 연결', '실시간 데이터 연결', '대시보드의 데이터 출처와 허브 접속 정보를 설정합니다.', Icons.sensors),
   modules(
     '모듈',
@@ -149,17 +151,11 @@ enum _Section {
     '허브에 등록된 레이더 모듈의 연결 정보를 관리합니다.',
     Icons.router_outlined,
   ),
-  firmware(
-    '펌웨어 업데이트',
-    '병원 전체 펌웨어',
-    '등록된 레이더 모듈을 한 대씩 순차 업데이트합니다.',
+  update(
+    '업데이트',
+    '프로그램 및 펌웨어 업데이트',
+    '대시보드와 레이더 모듈의 업데이트를 관리합니다.',
     Icons.system_update_alt_rounded,
-  ),
-  app(
-    '프로그램 업데이트',
-    '대시보드 버전 관리',
-    '설치된 버전과 허브에서 제공하는 새 버전을 확인합니다.',
-    Icons.system_update_rounded,
   );
 
   const _Section(this.label, this.title, this.description, this.icon);
@@ -180,16 +176,20 @@ class _GlobalSettings extends StatefulWidget {
 
 class _GlobalSettingsState extends State<_GlobalSettings> {
   late final _initial = widget.controller.settings;
-  _Section _section = _Section.general;
+  _Section _section = _Section.hospital;
   _Section? _errorSection;
   final _firmwareActivity = ValueNotifier<FirmwareActivity>((
     running: false,
     busy: false,
   ));
   bool _confirmingClose = false;
-  late final _ranges = [
-    for (final range in [_initial.heart, _initial.breath])
-      range.boundaries.map(_number).toList(),
+  late final _lastValidRanges = [_initial.heart, _initial.breath];
+  late final _rangeFields = [
+    for (final range in _lastValidRanges)
+      [
+        for (final value in range.boundaries)
+          TextEditingController(text: _number(value)),
+      ],
   ];
   late final _floors = {
     for (final floor in widget.controller.floors)
@@ -220,11 +220,18 @@ class _GlobalSettingsState extends State<_GlobalSettings> {
     _hub.dispose();
     _hubCode.dispose();
     _hospital.dispose();
+    for (final fields in _rangeFields) {
+      for (final field in fields) {
+        field.dispose();
+      }
+    }
     super.dispose();
   }
 
   VitalRange? _range(int metric) {
-    final v = _ranges[metric].map(double.tryParse).toList();
+    final v = _rangeFields[metric]
+        .map((field) => double.tryParse(field.text.trim()))
+        .toList();
     if (v.contains(null)) return null;
     final r = VitalRange(v[0]!, v[1]!, v[2]!, v[3]!);
     return r.isValid ? r : null;
@@ -238,13 +245,14 @@ class _GlobalSettingsState extends State<_GlobalSettings> {
       (_draftCode ?? '') != (_initial.hubAccessCode ?? '');
 
   Set<_Section> get _dirty => {
-    if (_hospital.text.trim() != _initial.hospitalName) _Section.general,
+    if (_hospital.text.trim() != _initial.hospitalName ||
+        _floors.values.any((floor) => floor.hasChanges))
+      _Section.hospital,
     if (!listEquals(_range(0)?.boundaries, _initial.heart.boundaries) ||
         !listEquals(_range(1)?.boundaries, _initial.breath.boundaries))
       _Section.alert,
-    if (_floors.values.any((f) => f.hasChanges)) _Section.beds,
     if (_hubChanged) _Section.hub,
-    if (_autoUpdate != _initial.autoUpdate) _Section.app,
+    if (_autoUpdate != _initial.autoUpdate) _Section.update,
   };
 
   void _showError(_Section section, String message, {int? floor}) {
@@ -270,7 +278,7 @@ class _GlobalSettingsState extends State<_GlobalSettings> {
     }
     final hospital = _hospital.text.trim();
     if (hospital.isEmpty) {
-      _showError(_Section.general, '병원 이름을 입력해 주세요.');
+      _showError(_Section.hospital, '병원 이름을 입력해 주세요.');
       return;
     }
     final hub = _draftHub;
@@ -294,7 +302,7 @@ class _GlobalSettingsState extends State<_GlobalSettings> {
       try {
         overrides[f.floor] = f.buildLayout();
       } on FormatException catch (e) {
-        _showError(_Section.beds, e.message, floor: f.floor);
+        _showError(_Section.hospital, e.message, floor: f.floor);
         return;
       }
     }
@@ -327,7 +335,7 @@ class _GlobalSettingsState extends State<_GlobalSettings> {
         );
         setState(() => _saving = false);
         if (_floors.containsKey(occupiedFloor)) {
-          _showError(_Section.beds, message, floor: occupiedFloor);
+          _showError(_Section.hospital, message, floor: occupiedFloor);
         } else {
           _showError(_section, message);
         }
@@ -512,7 +520,7 @@ class _GlobalSettingsState extends State<_GlobalSettings> {
                     section,
                     selected: section == _section,
                     dirty: dirty.contains(section),
-                    running: section == _Section.firmware && firmwareRunning,
+                    running: section == _Section.update && firmwareRunning,
                     locked: locked,
                   ),
                 ),
@@ -600,20 +608,31 @@ class _GlobalSettingsState extends State<_GlobalSettings> {
     child: Stack(
       fit: StackFit.expand,
       children: [
-        if (_section != _Section.firmware)
+        if (_section != _Section.update)
           KeyedSubtree(key: ValueKey(_section), child: _sectionContent()),
         Offstage(
           key: const ValueKey('firmware-workspace'),
-          offstage: _section != _Section.firmware,
+          offstage: _section != _Section.update,
           child: TickerMode(
-            enabled: _section == _Section.firmware,
+            enabled: _section == _Section.update,
             child: ExcludeFocus(
-              excluding: _section != _Section.firmware,
+              excluding: _section != _Section.update,
               child: FirmwareRolloutPanel(
                 controller: widget.controller,
                 pickFile: widget.pickFirmwareFile,
                 activity: _firmwareActivity,
-                visible: _section == _Section.firmware,
+                visible: _section == _Section.update,
+                header: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    _programCard(),
+                    const SizedBox(height: AppSpace.x16),
+                    const _GroupHeading(
+                      title: '모듈 펌웨어',
+                      description: '등록된 레이더 모듈을 한 대씩 순차 업데이트합니다.',
+                    ),
+                  ],
+                ),
               ),
             ),
           ),
@@ -623,21 +642,27 @@ class _GlobalSettingsState extends State<_GlobalSettings> {
   );
 
   Widget _sectionContent() => switch (_section) {
-    _Section.general => _page([_hospitalCard()]),
+    _Section.hospital => _page([
+      _hospitalCard(),
+      const SizedBox(height: AppSpace.x16),
+      const _GroupHeading(
+        title: '층별 호실·침대',
+        description: '층을 선택한 뒤 호실과 침대 개수를 변경합니다.',
+      ),
+      ..._floorCards(),
+    ]),
     _Section.alert => _page([
       _rangeCard(0, '심박', 'BPM', Icons.favorite_outline),
       const SizedBox(height: AppSpace.x12),
       _rangeCard(1, '호흡', 'RPM', Icons.air),
     ]),
-    _Section.beds => _floorPanel(),
     _Section.hub => _page([
       _connectionCard(),
       const SizedBox(height: AppSpace.x12),
       _sourceCard(),
     ]),
     _Section.modules => _page([_moduleCards()]),
-    _Section.app => _page([_programCards()]),
-    _Section.firmware => const SizedBox.shrink(),
+    _Section.update => const SizedBox.shrink(),
   };
 
   Widget _page(List<Widget> children) => ListView(
@@ -671,7 +696,7 @@ class _GlobalSettingsState extends State<_GlobalSettings> {
         Expanded(
           child: Text(
             dirtyCount == 0
-                ? _section == _Section.firmware
+                ? _section == _Section.update
                       ? '펌웨어 업데이트는 [설정 저장]과 별개입니다.'
                       : '설정값은 [설정 저장]을 눌러 적용합니다.'
                 : '$dirtyCount개 메뉴에 저장하지 않은 변경사항이 있습니다.',
@@ -909,7 +934,7 @@ class _GlobalSettingsState extends State<_GlobalSettings> {
     ),
   );
 
-  Widget _programCards() => ListenableBuilder(
+  Widget _programCard() => ListenableBuilder(
     listenable: widget.controller,
     builder: (context, _) {
       final controller = widget.controller;
@@ -920,44 +945,33 @@ class _GlobalSettingsState extends State<_GlobalSettings> {
           : !controller.isLive || liveError != null
           ? ('허브 연결 필요', AppColors.statusGray, AppColors.awaySurface)
           : ('설치 가능한 새 버전 없음', AppColors.statusGray, AppColors.awaySurface);
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          _Panel(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+      return _Panel(
+        padding: const EdgeInsets.all(AppSpace.x12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Wrap(
+              spacing: AppSpace.x12,
+              runSpacing: AppSpace.x4,
+              crossAxisAlignment: WrapCrossAlignment.center,
               children: [
-                Wrap(
-                  spacing: AppSpace.x12,
-                  runSpacing: AppSpace.x8,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    const Text('버전 정보', style: AppType.strong),
-                    _SettingsBadge(label: label, ink: ink, surface: surface),
-                  ],
+                const Text('대시보드 프로그램', style: AppType.strong),
+                _SettingsBadge(label: label, ink: ink, surface: surface),
+              ],
+            ),
+            const SizedBox(height: AppSpace.x8),
+            Row(
+              children: [
+                Expanded(
+                  child: _version(
+                    '현재 대시보드 버전',
+                    controller.dashboardVersion ?? '알 수 없음',
+                  ),
                 ),
-                const SizedBox(height: AppSpace.x12),
-                Row(
-                  children: [
-                    Expanded(
-                      child: _version(
-                        '현재 대시보드 버전',
-                        controller.dashboardVersion ?? '알 수 없음',
-                      ),
-                    ),
-                    const SizedBox(width: AppSpace.x12),
-                    Expanded(
-                      child: _version('허브의 새 버전', release?.version ?? '—'),
-                    ),
-                  ],
-                ),
+                const SizedBox(width: AppSpace.x8),
+                Expanded(child: _version('허브의 새 버전', release?.version ?? '—')),
                 if (release != null) ...[
-                  if (release.note case final note?
-                      when note.trim().isNotEmpty) ...[
-                    const SizedBox(height: AppSpace.x12),
-                    Text(note, style: _quiet),
-                  ],
-                  const SizedBox(height: AppSpace.x12),
+                  const SizedBox(width: AppSpace.x8),
                   FilledButton.tonalIcon(
                     key: const ValueKey('settings-app-update'),
                     onPressed: controller.installingUpdate
@@ -968,26 +982,27 @@ class _GlobalSettingsState extends State<_GlobalSettings> {
                       controller.installingUpdate ? '업데이트 설치 중' : '새 버전 업데이트',
                     ),
                   ),
-                  if (_dirty.isNotEmpty) ...[
-                    const SizedBox(height: AppSpace.x8),
-                    const Text(
-                      '설치하면 프로그램이 다시 시작됩니다. 먼저 설정 변경사항을 저장해 주세요.',
-                      style: _quiet,
-                    ),
-                  ],
                 ],
               ],
             ),
-          ),
-          const SizedBox(height: AppSpace.x12),
-          _Panel(
-            child: SwitchListTile(
+            if (release?.note case final note? when note.trim().isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(top: AppSpace.x8),
+                child: Text(note, style: _quiet),
+              ),
+            if (release != null && _dirty.isNotEmpty)
+              const Padding(
+                padding: EdgeInsets.only(top: AppSpace.x4),
+                child: Text(
+                  '설치하면 프로그램이 다시 시작됩니다. 먼저 설정 변경사항을 저장해 주세요.',
+                  style: _quiet,
+                ),
+              ),
+            const Divider(height: AppSpace.x12),
+            SwitchListTile(
               key: const Key('auto-update-switch'),
               contentPadding: EdgeInsets.zero,
-              secondary: const Icon(
-                Icons.system_update_rounded,
-                color: AppColors.floorBtnSelected,
-              ),
+              dense: true,
               title: const Text('새 버전 자동 설치', style: AppType.strong),
               subtitle: const Text(
                 '처리할 알림이 없을 때 1분 안내 후 설치하고 다시 켭니다. '
@@ -997,8 +1012,8 @@ class _GlobalSettingsState extends State<_GlobalSettings> {
               value: _autoUpdate,
               onChanged: (value) => _change(() => _autoUpdate = value),
             ),
-          ),
-        ],
+          ],
+        ),
       );
     },
   );
@@ -1021,8 +1036,11 @@ class _GlobalSettingsState extends State<_GlobalSettings> {
 
   Widget _rangeCard(int metric, String title, String unit, IconData icon) {
     final range = _range(metric);
-    const labels = ['위험 미만', '주의 미만', '주의 초과', '위험 초과'];
     return _Panel(
+      padding: const EdgeInsets.symmetric(
+        horizontal: AppSpace.x16,
+        vertical: AppSpace.x8,
+      ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -1033,13 +1051,29 @@ class _GlobalSettingsState extends State<_GlobalSettings> {
               Text(
                 '$title ($unit)',
                 style: const TextStyle(
-                  fontSize: 19,
+                  fontSize: 18,
                   fontWeight: FontWeight.w800,
                 ),
               ),
             ],
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: AppSpace.x4),
+          SettingsRangeSlider(
+            metric: metric,
+            title: title,
+            unit: unit,
+            range: range ?? _lastValidRanges[metric],
+            enabled: range != null,
+            onChanged: (i, value) => _change(() {
+              final text = _number(value);
+              _rangeFields[metric][i].value = TextEditingValue(
+                text: text,
+                selection: TextSelection.collapsed(offset: text.length),
+              );
+              _updateRangePreview(metric);
+            }),
+          ),
+          const SizedBox(height: AppSpace.x4),
           LayoutBuilder(
             builder: (context, c) {
               final columns = c.maxWidth >= 490 ? 4 : 2;
@@ -1052,24 +1086,28 @@ class _GlobalSettingsState extends State<_GlobalSettings> {
                       width: (c.maxWidth - 8 * (columns - 1)) / columns,
                       child: TextFormField(
                         key: ValueKey('range-$metric-$i'),
-                        initialValue: _ranges[metric][i],
+                        controller: _rangeFields[metric][i],
                         keyboardType: const TextInputType.numberWithOptions(
                           decimal: true,
                         ),
                         decoration: InputDecoration(
-                          labelText: labels[i],
+                          labelText: SettingsRangeSlider.boundaryLabels[i],
                           border: const OutlineInputBorder(),
                           isDense: true,
+                          contentPadding: const EdgeInsets.symmetric(
+                            horizontal: AppSpace.x12,
+                            vertical: 6,
+                          ),
                         ),
-                        onChanged: (v) =>
-                            _change(() => _ranges[metric][i] = v.trim()),
+                        onChanged: (_) =>
+                            _change(() => _updateRangePreview(metric)),
                       ),
                     ),
                 ],
               );
             },
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: AppSpace.x4),
           if (range == null)
             const Text(
               '0 이상의 숫자로 낮은 위험 < 정상 하한 ≤ 정상 상한 < 높은 위험 순서로 입력해 주세요.',
@@ -1097,137 +1135,136 @@ class _GlobalSettingsState extends State<_GlobalSettings> {
     );
   }
 
-  Widget _band(String label, String text, Color color) => Padding(
-    padding: const EdgeInsets.symmetric(vertical: 2),
-    child: Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          label,
-          style: TextStyle(color: color, fontWeight: FontWeight.w800),
+  void _updateRangePreview(int metric) {
+    if (_range(metric) case final range?) _lastValidRanges[metric] = range;
+  }
+
+  Widget _band(String label, String text, Color color) => Row(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      Text(
+        label,
+        style: TextStyle(
+          color: color,
+          fontSize: 13,
+          height: 1.3,
+          fontWeight: FontWeight.w800,
         ),
-        const SizedBox(width: 12),
-        Expanded(child: Text(text)),
-      ],
-    ),
+      ),
+      const SizedBox(width: AppSpace.x12),
+      Expanded(
+        child: Text(text, style: const TextStyle(fontSize: 13, height: 1.3)),
+      ),
+    ],
   );
 
-  Widget _floorPanel() {
+  List<Widget> _floorCards() {
     final f = _floors[_floor]!;
     final total = f.visibleRooms.fold(
       0,
       (sum, name) => sum + (f.bedCount(name) ?? 0),
     );
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(
-        AppSpace.x24,
-        0,
-        AppSpace.x24,
-        AppSpace.x20,
+    return [
+      _Panel(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Wrap(
+              spacing: 16,
+              runSpacing: 12,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                DropdownButton<int>(
+                  key: const ValueKey('settings-floor'),
+                  value: _floor,
+                  items: [
+                    for (final n in _floors.keys)
+                      DropdownMenuItem(value: n, child: Text('$n층')),
+                  ],
+                  onChanged: (n) {
+                    if (n != null) _change(() => _floor = n);
+                  },
+                ),
+                SizedBox(
+                  width: 120,
+                  child: _countField(
+                    'rooms-$_floor',
+                    '호실 수',
+                    f.count,
+                    (v) => _change(() => f.updateCount(v)),
+                  ),
+                ),
+                Text(
+                  '침대 총 $total개',
+                  style: const TextStyle(
+                    fontSize: 17,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            const Text('새 호실에는 침대 1개가 생깁니다. 개수를 줄이면 뒤쪽 번호부터 제외됩니다.'),
+          ],
+        ),
       ),
-      children: [
+      const SizedBox(height: 10),
+      if (f.visibleRooms.isNotEmpty)
         _Panel(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Wrap(
-                spacing: 16,
-                runSpacing: 12,
+                spacing: 10,
+                runSpacing: 8,
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
-                  DropdownButton<int>(
-                    key: const ValueKey('settings-floor'),
-                    value: _floor,
-                    items: [
-                      for (final n in _floors.keys)
-                        DropdownMenuItem(value: n, child: Text('$n층')),
-                    ],
-                    onChanged: (n) {
-                      if (n != null) _change(() => _floor = n);
-                    },
-                  ),
                   SizedBox(
-                    width: 120,
+                    width: 178,
                     child: _countField(
-                      'rooms-$_floor',
-                      '호실 수',
-                      f.count,
-                      (v) => _change(() => f.updateCount(v)),
+                      'bulk-$_floor',
+                      '호실당 침대 수',
+                      f.bulk,
+                      (v) => _change(() => f.bulk = v),
                     ),
                   ),
-                  Text(
-                    '침대 총 $total개',
-                    style: const TextStyle(
-                      fontSize: 17,
-                      fontWeight: FontWeight.w700,
-                    ),
+                  OutlinedButton(
+                    onPressed:
+                        int.tryParse(f.bulk) == null || int.parse(f.bulk) > 999
+                        ? null
+                        : () => _change(() {
+                            for (final room in f.visibleRooms) {
+                              f.beds[room] = f.bulk;
+                            }
+                            f.bulkVersion++;
+                          }),
+                    child: const Text('이 층에 일괄 적용'),
                   ),
                 ],
               ),
-              const SizedBox(height: 10),
-              const Text('새 호실에는 침대 1개가 생깁니다. 개수를 줄이면 뒤쪽 번호부터 제외됩니다.'),
+              const Divider(height: 28),
+              Wrap(
+                spacing: 12,
+                runSpacing: 12,
+                children: [
+                  for (final room in f.visibleRooms)
+                    SizedBox(
+                      width: 145,
+                      child: _countField(
+                        'beds-$room-${f.bulkVersion}',
+                        '$room호 침대 수',
+                        f.beds[room]!,
+                        (v) => _change(() {
+                          f.beds[room] = v;
+                        }),
+                      ),
+                    ),
+                ],
+              ),
             ],
           ),
         ),
-        const SizedBox(height: 10),
-        if (f.visibleRooms.isNotEmpty)
-          _Panel(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Wrap(
-                  spacing: 10,
-                  runSpacing: 8,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    SizedBox(
-                      width: 178,
-                      child: _countField(
-                        'bulk-$_floor',
-                        '호실당 침대 수',
-                        f.bulk,
-                        (v) => _change(() => f.bulk = v),
-                      ),
-                    ),
-                    OutlinedButton(
-                      onPressed:
-                          int.tryParse(f.bulk) == null ||
-                              int.parse(f.bulk) > 999
-                          ? null
-                          : () => _change(() {
-                              for (final room in f.visibleRooms) {
-                                f.beds[room] = f.bulk;
-                              }
-                              f.bulkVersion++;
-                            }),
-                      child: const Text('이 층에 일괄 적용'),
-                    ),
-                  ],
-                ),
-                const Divider(height: 28),
-                Wrap(
-                  spacing: 12,
-                  runSpacing: 12,
-                  children: [
-                    for (final room in f.visibleRooms)
-                      SizedBox(
-                        width: 145,
-                        child: _countField(
-                          'beds-$room-${f.bulkVersion}',
-                          '$room호 침대 수',
-                          f.beds[room]!,
-                          (v) => _change(() {
-                            f.beds[room] = v;
-                          }),
-                        ),
-                      ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-      ],
-    );
+    ];
   }
 
   Widget _countField(
@@ -1249,9 +1286,29 @@ class _GlobalSettingsState extends State<_GlobalSettings> {
   );
 }
 
+class _GroupHeading extends StatelessWidget {
+  const _GroupHeading({required this.title, required this.description});
+
+  final String title;
+  final String description;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(bottom: AppSpace.x8),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(title, style: AppType.strong),
+        Text(description, style: _quiet),
+      ],
+    ),
+  );
+}
+
 class _Panel extends StatelessWidget {
-  const _Panel({required this.child});
+  const _Panel({required this.child, this.padding = const EdgeInsets.all(18)});
   final Widget child;
+  final EdgeInsets padding;
   @override
   Widget build(BuildContext context) => Material(
     color: AppColors.cardBg,
@@ -1260,7 +1317,7 @@ class _Panel extends StatelessWidget {
       borderRadius: BorderRadius.all(AppSpace.r12),
     ),
     clipBehavior: Clip.antiAlias,
-    child: Padding(padding: const EdgeInsets.all(18), child: child),
+    child: Padding(padding: padding, child: child),
   );
 }
 
