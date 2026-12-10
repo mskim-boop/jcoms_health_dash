@@ -9,7 +9,7 @@ import 'package:rhc_monitor/widgets/dashboard_toolbar.dart';
 import 'package:rhc_monitor/widgets/firmware_rollout_dialog.dart';
 import 'package:rhc_monitor/widgets/global_settings_dialog.dart';
 
-const _entry = ValueKey('settings-menu-firmware');
+const _entry = ValueKey('settings-menu-update');
 const _runningBadge = ValueKey('settings-firmware-running');
 const _path = ValueKey('firmware-path');
 const _browse = ValueKey('firmware-find-file');
@@ -129,6 +129,16 @@ void main() {
       expect(find.text('2 / 5개 처리'), findsOneWidget);
       expect(find.text('302-2 · HRS-2026-0002'), findsOneWidget);
       expect(find.text('524,288 / 2,097,152 바이트 · 25%'), findsOneWidget);
+      final scroll = find.descendant(
+        of: find.byType(FirmwareRolloutPanel),
+        matching: find.byType(Scrollable),
+      );
+      await tester.scrollUntilVisible(
+        find.text('모듈별 상태'),
+        140,
+        scrollable: scroll,
+      );
+      await tester.pumpAndSettle();
       expect(find.text('2.6.0 → 2.7.1'), findsWidgets);
       expect(find.text('대기'), findsWidgets);
       expect(find.text('건너뜀'), findsOneWidget);
@@ -139,12 +149,23 @@ void main() {
       controller.snapshot = _stopped;
       await tester.pump(const Duration(seconds: 1));
       await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(
+        find.text('업데이트 중단'),
+        -120,
+        scrollable: scroll,
+      );
+      await tester.pumpAndSettle();
       expect(find.text('업데이트 중단'), findsOneWidget);
       for (final text in ['완료 1', '건너뜀 1', '실패·되돌림 1', '시작 안 함 2']) {
         expect(find.text(text), findsOneWidget);
       }
       expect(find.textContaining('확인 응답이 없어 되돌렸습니다.'), findsWidgets);
       expect(find.textContaining('시작하지 않은 모듈은 변경하지 않았으며'), findsOneWidget);
+      await tester.scrollUntilVisible(
+        find.text('되돌림'),
+        160,
+        scrollable: scroll,
+      );
       expect(find.text('되돌림'), findsOneWidget);
       expect(find.text('다른 업데이트 준비'), findsOneWidget);
       expect(controller.startedPaths, [_bin]);
@@ -236,7 +257,13 @@ void main() {
     );
     expect(find.byTooltip('펌웨어 업데이트'), findsNothing);
     await _openFirmware(tester);
-    expect(find.widgetWithText(TextButton, '펌웨어 업데이트'), findsOneWidget);
+    expect(find.widgetWithText(TextButton, '업데이트'), findsOneWidget);
+    expect(
+      tester.getTopLeft(find.text('대시보드 프로그램')).dy,
+      lessThan(tester.getTopLeft(find.text('모듈 펌웨어')).dy),
+    );
+    await tester.ensureVisible(find.byKey(_path));
+    await tester.pumpAndSettle();
     expect(find.byKey(_path).hitTestable(), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
@@ -249,13 +276,13 @@ void main() {
     await _tap(tester, find.text('전체 설정'));
     expect(find.byKey(_runningBadge).hitTestable(), findsOneWidget);
     await _tap(tester, find.byKey(_entry));
-    await _tap(tester, find.byKey(const ValueKey('settings-menu-general')));
+    await _tap(tester, find.byKey(const ValueKey('settings-menu-hospital')));
     expect(find.byKey(_runningBadge).hitTestable(), findsOneWidget);
     expect(
       find.byKey(const ValueKey('firmware-status')).hitTestable(),
       findsNothing,
     );
-    expect(find.text('병원 정보'), findsOneWidget);
+    expect(find.text('병원 정보 및 병상 구성'), findsOneWidget);
 
     controller.snapshot = _stopped;
     await tester.pump(const Duration(seconds: 1));
@@ -320,6 +347,8 @@ Future<void> _openFirmware(WidgetTester tester) async {
 }
 
 Future<void> _tap(WidgetTester tester, Finder finder) async {
+  await tester.ensureVisible(finder);
+  await tester.pump();
   await tester.tap(finder);
   await tester.pumpAndSettle();
 }

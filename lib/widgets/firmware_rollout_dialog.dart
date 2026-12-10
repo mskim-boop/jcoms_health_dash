@@ -50,12 +50,14 @@ class FirmwareRolloutPanel extends StatefulWidget {
     required this.controller,
     required this.activity,
     required this.visible,
+    required this.header,
     this.pickFile,
   });
 
   final DashboardController controller;
   final ValueNotifier<FirmwareActivity> activity;
   final bool visible;
+  final Widget header;
   final FirmwareFilePicker? pickFile;
 
   @override
@@ -305,18 +307,27 @@ class _FirmwareRolloutPanelState extends State<FirmwareRolloutPanel> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Expanded(
-            child: ListView.builder(
-              key: ValueKey(_showStatus),
-              padding: const EdgeInsets.fromLTRB(
-                AppSpace.x24,
-                0,
-                AppSpace.x24,
-                AppSpace.x16,
-              ),
-              itemCount: sections.length + modules.length,
-              itemBuilder: (context, index) => index < sections.length
-                  ? sections[index]
-                  : _ModuleRow(module: modules[index - sections.length]),
+            child: CustomScrollView(
+              slivers: [
+                SliverPadding(
+                  padding: const EdgeInsets.symmetric(horizontal: AppSpace.x24),
+                  sliver: SliverToBoxAdapter(child: widget.header),
+                ),
+                SliverPadding(
+                  padding: const EdgeInsets.fromLTRB(
+                    AppSpace.x24,
+                    0,
+                    AppSpace.x24,
+                    AppSpace.x16,
+                  ),
+                  sliver: SliverList.builder(
+                    itemCount: sections.length + modules.length,
+                    itemBuilder: (context, index) => index < sections.length
+                        ? sections[index]
+                        : _ModuleRow(module: modules[index - sections.length]),
+                  ),
+                ),
+              ],
             ),
           ),
           ?action,

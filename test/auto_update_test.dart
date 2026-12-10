@@ -245,7 +245,7 @@ void main() {
     Future<void> openSettings() async {
       await tester.tap(find.text('전체 설정'));
       await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const ValueKey('settings-menu-app')));
+      await tester.tap(find.byKey(const ValueKey('settings-menu-update')));
       await tester.pumpAndSettle();
       expect(autoSwitch.hitTestable(), findsOneWidget);
     }
@@ -289,7 +289,7 @@ void main() {
     await wait(tester, 2);
     await tester.tap(find.text('전체 설정'));
     await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey('settings-menu-app')));
+    await tester.tap(find.byKey(const ValueKey('settings-menu-update')));
     await tester.pumpAndSettle();
     expect(find.text('현재 대시보드 버전'), findsOneWidget);
     expect(find.text(controller.dashboardVersion!), findsOneWidget);

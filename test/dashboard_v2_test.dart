@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rhc_monitor/main.dart';
 import 'package:rhc_monitor/models/bed.dart';
@@ -643,13 +644,18 @@ void main() {
       await enter('hospital-name', '  새솔요양병원 ');
       await _tap(tester, find.byKey(const ValueKey('settings-menu-alert')));
       await enter('range-0-0', '80');
-      await _tap(tester, find.byKey(const ValueKey('settings-menu-general')));
+      await _tap(tester, find.byKey(const ValueKey('settings-menu-hospital')));
       await _tap(tester, find.text('설정 저장'));
       expect(find.textContaining('심박의 낮은 쪽부터'), findsOneWidget);
       await enter('range-0-0', '50');
       await enter('range-1-3', '26');
-      await _tap(tester, find.byKey(const ValueKey('settings-menu-beds')));
+      await _tap(tester, find.byKey(const ValueKey('settings-menu-hospital')));
       await enter('rooms-2', '2');
+      await enter('beds-202-0', '1000');
+      await _tap(tester, find.byKey(const ValueKey('settings-menu-update')));
+      await _tap(tester, find.text('설정 저장'));
+      expect(find.text('병원 정보 및 병상 구성'), findsOneWidget);
+      expect(find.textContaining('202호 침대 수를 0~999'), findsOneWidget);
       await enter('beds-202-0', '3');
       await _tap(tester, find.text('설정 저장'));
       expect(find.byType(Dialog), findsNothing);
@@ -692,6 +698,136 @@ void main() {
     },
   );
 
+  testWidgets(
+    'alert handles drag and step by keyboard, then persist together',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(1024, 720));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final store = _MemoryStore();
+      final controller = _controller(store);
+      await tester.pumpWidget(
+        RhcMonitorApp(createController: () => controller),
+      );
+      await tester.pumpAndSettle();
+
+      Finder key(String name) => find.byKey(ValueKey(name));
+      String text(String name) => tester
+          .widget<TextField>(
+            find.descendant(of: key(name), matching: find.byType(TextField)),
+          )
+          .controller!
+          .text;
+      Future<void> openAlert() async {
+        await _tap(tester, find.text('전체 설정'));
+        await _tap(tester, key('settings-menu-alert'));
+      }
+
+      await openAlert();
+      final heartLowDanger = key('range-handle-0-0');
+      await tester.drag(heartLowDanger, const Offset(-30, 0));
+      await tester.pumpAndSettle();
+      final dragged = int.parse(text('range-0-0'));
+      expect(dragged, inInclusiveRange(51, 57));
+      expect(key('settings-dirty-alert'), findsOneWidget);
+
+      // The dragged handle has focus, and Tab advances to the next handle.
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      await tester.pump();
+      expect(text('range-0-0'), '${dragged + 1}');
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+      await tester.pump();
+      expect(text('range-0-1'), '69');
+
+      await _tap(tester, key('range-handle-1-3'));
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      await tester.pump();
+      expect(text('range-1-3'), '31');
+      await _tap(tester, find.text('설정 저장'));
+      expect(find.byType(Dialog), findsNothing);
+      expect(controller.settings.heart.boundaries, [dragged + 1, 69, 85, 94]);
+      expect(controller.settings.breath.boundaries, [10, 15, 25, 31]);
+      expect(
+        (await store.loadSettings())!.heart.boundaries,
+        controller.settings.heart.boundaries,
+      );
+      expect(
+        (await store.loadSettings())!.breath.boundaries,
+        controller.settings.breath.boundaries,
+      );
+
+      await openAlert();
+      expect(text('range-0-0'), '${dragged + 1}');
+      expect(text('range-1-3'), '31');
+      expect(key('settings-dirty-alert'), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
+  testWidgets(
+    'alert handles enforce strict outside edges and allow equal normal',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(1152, 800));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final controller = _controller(_MemoryStore());
+      await tester.pumpWidget(
+        RhcMonitorApp(createController: () => controller),
+      );
+      await tester.pumpAndSettle();
+      Finder key(String name) => find.byKey(ValueKey(name));
+      Finder handle(int i) => key('range-handle-0-$i');
+      String text(int i) => tester
+          .widget<TextField>(
+            find.descendant(
+              of: key('range-0-$i'),
+              matching: find.byType(TextField),
+            ),
+          )
+          .controller!
+          .text;
+      Future<void> drag(int i, double distance) async {
+        await tester.drag(handle(i), Offset(distance, 0));
+        await tester.pumpAndSettle();
+      }
+
+      await _tap(tester, find.text('전체 설정'));
+      await _tap(tester, key('settings-menu-alert'));
+      await drag(0, 270);
+      expect(text(0), '69');
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      await tester.pump();
+      expect(text(0), '69');
+
+      await drag(1, 270);
+      expect(text(1), '85');
+      expect(text(2), '85');
+      expect(
+        tester.getCenter(handle(1)).dx,
+        lessThan(tester.getCenter(handle(2)).dx),
+      );
+      await drag(2, -220);
+      expect(text(2), '85');
+      await drag(3, -220);
+      expect(text(3), '86');
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+      await tester.pump();
+      expect(text(3), '86');
+
+      final before = tester.getCenter(handle(2)).dx;
+      await tester.enterText(key('range-0-3'), '190.5');
+      await tester.pumpAndSettle();
+      expect(text(3), '190.5');
+      expect(tester.getCenter(handle(2)).dx, lessThan(before));
+      expect(find.textContaining('190.5 초과'), findsOneWidget);
+
+      await _tap(tester, find.text('설정 저장'));
+      expect(controller.settings.heart.boundaries, [69, 85, 85, 190.5]);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
   testWidgets('settings retain drafts, route validation, and confirm closing', (
     tester,
   ) async {
@@ -711,16 +847,30 @@ void main() {
     }
 
     await _tap(tester, find.text('전체 설정'));
+    final menus = find.byWidgetPredicate(
+      (widget) =>
+          widget is TextButton &&
+          widget.key is ValueKey<String> &&
+          (widget.key! as ValueKey<String>).value.startsWith('settings-menu-'),
+    );
+    expect(tester.widgetList<TextButton>(menus).map((menu) => menu.key), const [
+      ValueKey('settings-menu-hospital'),
+      ValueKey('settings-menu-alert'),
+      ValueKey('settings-menu-hub'),
+      ValueKey('settings-menu-modules'),
+      ValueKey('settings-menu-update'),
+    ]);
     await enter('hospital-name', '새봄요양병원');
+    await enter('rooms-2', '2');
     await select('hub');
     await _tap(tester, key('live-source'));
     await enter('hub-url', 'not-a-url');
-    await select('app');
+    await select('update');
     final autoUpdateBefore = controller.settings.autoUpdate;
     await _tap(tester, key('auto-update-switch'));
-    expect(key('settings-dirty-general'), findsOneWidget);
+    expect(key('settings-dirty-hospital'), findsOneWidget);
     expect(key('settings-dirty-hub'), findsOneWidget);
-    expect(key('settings-dirty-app'), findsOneWidget);
+    expect(key('settings-dirty-update'), findsOneWidget);
     expect(find.text('3개 메뉴에 저장하지 않은 변경사항이 있습니다.'), findsOneWidget);
 
     await _tap(tester, find.text('설정 저장'));
@@ -742,7 +892,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('저장하지 않은 변경사항'), findsOneWidget);
     await _tap(tester, find.text('계속 편집'));
-    await select('general');
+    await select('hospital');
     expect(
       tester.widget<TextField>(key('hospital-name')).controller!.text,
       '새봄요양병원',
@@ -769,7 +919,10 @@ void main() {
       await tester.pumpAndSettle();
       Future<void> openFloor() async {
         await _tap(tester, find.text('전체 설정'));
-        await _tap(tester, find.byKey(const ValueKey('settings-menu-beds')));
+        await _tap(
+          tester,
+          find.byKey(const ValueKey('settings-menu-hospital')),
+        );
         await _tap(tester, find.byKey(const ValueKey('settings-floor')));
         await _tap(tester, find.text('1층').last);
       }
