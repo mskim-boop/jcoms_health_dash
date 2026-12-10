@@ -12,16 +12,7 @@ import '../services/hub_client.dart';
 import '../state/dashboard_controller.dart';
 import '../theme/app_theme.dart';
 
-Future<void> showFirmwareRolloutDialog(
-  BuildContext context,
-  DashboardController controller, {
-  FirmwareFilePicker? pickFile,
-}) => showDialog<void>(
-  context: context,
-  barrierDismissible: false,
-  builder: (_) =>
-      FirmwareRolloutDialog(controller: controller, pickFile: pickFile),
-);
+typedef FirmwareActivity = ({bool running, bool busy});
 
 typedef FirmwareFilePicker = Future<String?> Function();
 
@@ -53,21 +44,25 @@ Future<String?> _pickNativeFirmwareFile() async {
   return file?.path;
 }
 
-class FirmwareRolloutDialog extends StatefulWidget {
-  const FirmwareRolloutDialog({
+class FirmwareRolloutPanel extends StatefulWidget {
+  const FirmwareRolloutPanel({
     super.key,
     required this.controller,
+    required this.activity,
+    required this.visible,
     this.pickFile,
   });
 
   final DashboardController controller;
+  final ValueNotifier<FirmwareActivity> activity;
+  final bool visible;
   final FirmwareFilePicker? pickFile;
 
   @override
-  State<FirmwareRolloutDialog> createState() => _FirmwareRolloutDialogState();
+  State<FirmwareRolloutPanel> createState() => _FirmwareRolloutPanelState();
 }
 
-class _FirmwareRolloutDialogState extends State<FirmwareRolloutDialog> {
+class _FirmwareRolloutPanelState extends State<FirmwareRolloutPanel> {
   final _path = TextEditingController();
   FirmwareRollout? _rollout;
   Timer? _poll;
@@ -85,10 +80,22 @@ class _FirmwareRolloutDialogState extends State<FirmwareRolloutDialog> {
   bool get _running => _rollout?.running ?? false;
   bool get _showStatus => _running || (!_preparing && _rollout != null);
 
+  void _publishActivity() {
+    widget.activity.value = (running: _running, busy: _starting || _picking);
+  }
+
   @override
   void initState() {
     super.initState();
     if (_controller.isLive) unawaited(_refresh());
+  }
+
+  @override
+  void didUpdateWidget(covariant FirmwareRolloutPanel oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.visible && !oldWidget.visible && !_running) {
+      unawaited(_refresh());
+    }
   }
 
   @override
@@ -132,6 +139,7 @@ class _FirmwareRolloutDialogState extends State<FirmwareRolloutDialog> {
     } finally {
       if (mounted) {
         setState(() => _reading = false);
+        _publishActivity();
         _schedulePoll();
       }
     }
@@ -174,6 +182,7 @@ class _FirmwareRolloutDialogState extends State<FirmwareRolloutDialog> {
   Future<void> _browseForFirmware() async {
     if (!_canPick) return;
     setState(() => _picking = true);
+    _publishActivity();
     try {
       final file = await (widget.pickFile ?? _pickNativeFirmwareFile)();
       if (!mounted || _running || file == null) return;
@@ -192,7 +201,10 @@ class _FirmwareRolloutDialogState extends State<FirmwareRolloutDialog> {
         });
       }
     } finally {
-      if (mounted) setState(() => _picking = false);
+      if (mounted) {
+        setState(() => _picking = false);
+        _publishActivity();
+      }
     }
   }
 
@@ -218,6 +230,7 @@ class _FirmwareRolloutDialogState extends State<FirmwareRolloutDialog> {
     if (confirmed != true || !_canConfirm) return;
 
     setState(() => _starting = true);
+    _publishActivity();
     try {
       // Another dashboard may have started one while this confirmation was
       // open. Refresh before sending the start request; the hub owns the lock.
@@ -245,6 +258,7 @@ class _FirmwareRolloutDialogState extends State<FirmwareRolloutDialog> {
     } finally {
       if (mounted) {
         setState(() => _starting = false);
+        _publishActivity();
         if (_startError != null) {
           // A response can be lost after the hub accepted the request.
           unawaited(_refresh());
@@ -256,105 +270,59 @@ class _FirmwareRolloutDialogState extends State<FirmwareRolloutDialog> {
   }
 
   @override
-  Widget build(BuildContext context) => PopScope(
-    // Do not dismiss during the start handshake, when the outcome is unknown.
-    // Viewing a running job is independent of its lifetime on the hub.
-    canPop: !_starting && !_picking,
-    child: Dialog(
-      backgroundColor: AppColors.cardBg,
-      surfaceTintColor: Colors.transparent,
-      insetPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 22),
-      clipBehavior: Clip.antiAlias,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-      child: SizedBox(
-        width: 940,
-        height: _showStatus ? 740 : 595,
-        child: ListenableBuilder(
-          listenable: _controller,
-          builder: (context, child) {
-            final rollout = _rollout;
-            final modules = _showStatus
-                ? rollout!.modules
-                : const <RolloutModule>[];
-            final sections = <Widget>[
-              if (_statusError case final error?) ...[
-                _notice(
-                  Icons.sync_problem_rounded,
-                  _running ? '$error 마지막으로 받은 진행 상태를 표시합니다.' : error,
-                  alert: true,
-                ),
-                const SizedBox(height: 12),
-              ],
-              if (_startError case final error?) ...[
-                _notice(Icons.error_outline, error, alert: true),
-                const SizedBox(height: 12),
-              ],
-              if (_showStatus)
-                ..._status(rollout!)
-              else if (!_controller.isLive)
-                _notice(
-                  Icons.sensors_off_outlined,
-                  '펌웨어를 업데이트하려면 전체 설정에서 실시간 레이더 데이터를 켜 주세요.',
-                )
-              else if (!_checked && _reading)
-                const LinearProgressIndicator(
-                  semanticsLabel: '펌웨어 업데이트 상태 확인 중',
-                )
-              else
-                ..._setup(),
-            ];
-            return Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                _header(),
-                Expanded(
-                  child: ColoredBox(
-                    color: AppColors.pageBg,
-                    child: ListView.builder(
-                      key: ValueKey(_showStatus),
-                      padding: const EdgeInsets.fromLTRB(24, 20, 24, 24),
-                      itemCount: sections.length + modules.length,
-                      itemBuilder: (context, index) => index < sections.length
-                          ? sections[index]
-                          : _ModuleRow(
-                              module: modules[index - sections.length],
-                            ),
-                    ),
-                  ),
-                ),
-                _footer(),
-              ],
-            );
-          },
-        ),
-      ),
-    ),
-  );
-
-  Widget _header() => Padding(
-    padding: const EdgeInsets.fromLTRB(24, 17, 14, 16),
-    child: Row(
-      children: [
-        const _IconTile(Icons.system_update_alt_rounded),
-        const SizedBox(width: 12),
-        const Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text('펌웨어 업데이트', style: _title),
-              Text('병원 전체 모듈 · 순차 업데이트', style: _secondary),
-            ],
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: _controller,
+    builder: (context, child) {
+      final rollout = _rollout;
+      final modules = _showStatus ? rollout!.modules : const <RolloutModule>[];
+      final sections = <Widget>[
+        if (_statusError case final error?) ...[
+          _notice(
+            Icons.sync_problem_rounded,
+            _running ? '$error 마지막으로 받은 진행 상태를 표시합니다.' : error,
+            alert: true,
           ),
-        ),
-        IconButton(
-          tooltip: '펌웨어 업데이트 닫기',
-          onPressed: _starting || _picking
-              ? null
-              : () => Navigator.pop(context),
-          icon: const Icon(Icons.close),
-        ),
-      ],
-    ),
+          const SizedBox(height: 12),
+        ],
+        if (_startError case final error?) ...[
+          _notice(Icons.error_outline, error, alert: true),
+          const SizedBox(height: 12),
+        ],
+        if (_showStatus)
+          ..._status(rollout!)
+        else if (!_controller.isLive)
+          _notice(
+            Icons.sensors_off_outlined,
+            '펌웨어를 업데이트하려면 허브 연결 메뉴에서 실시간 레이더 데이터를 켜 주세요.',
+          )
+        else if (!_checked && _reading)
+          const LinearProgressIndicator(semanticsLabel: '펌웨어 업데이트 상태 확인 중')
+        else
+          ..._setup(),
+      ];
+      final action = _footer();
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Expanded(
+            child: ListView.builder(
+              key: ValueKey(_showStatus),
+              padding: const EdgeInsets.fromLTRB(
+                AppSpace.x24,
+                0,
+                AppSpace.x24,
+                AppSpace.x16,
+              ),
+              itemCount: sections.length + modules.length,
+              itemBuilder: (context, index) => index < sections.length
+                  ? sections[index]
+                  : _ModuleRow(module: modules[index - sections.length]),
+            ),
+          ),
+          ?action,
+        ],
+      );
+    },
   );
 
   Widget _firmwarePathInput() {
@@ -568,59 +536,56 @@ class _FirmwareRolloutDialogState extends State<FirmwareRolloutDialog> {
     ];
   }
 
-  Widget _footer() => DecoratedBox(
-    decoration: const BoxDecoration(
-      border: Border(top: BorderSide(color: AppColors.cardBorder)),
-    ),
-    child: Padding(
-      padding: const EdgeInsets.fromLTRB(22, 9, 20, 12),
+  Widget? _footer() {
+    final actions = <Widget>[
+      if (_statusError != null && !_running)
+        TextButton.icon(
+          onPressed: _reading || _starting ? null : _refresh,
+          icon: const Icon(Icons.refresh, size: 18),
+          label: const Text('상태 다시 확인'),
+        ),
+      if (_showStatus && !_running)
+        OutlinedButton.icon(
+          onPressed:
+              !_controller.isLive ||
+                  _statusError != null ||
+                  _reading ||
+                  _starting
+              ? null
+              : () {
+                  _path.clear();
+                  setState(() {
+                    _preparing = true;
+                    _startError = null;
+                  });
+                },
+          icon: const Icon(Icons.add, size: 18),
+          label: const Text('다른 업데이트 준비'),
+        ),
+      if (!_showStatus && _controller.isLive)
+        FilledButton.icon(
+          key: const ValueKey('firmware-review'),
+          onPressed: _canConfirm ? _confirmAndStart : null,
+          icon: const Icon(Icons.fact_check_outlined, size: 18),
+          label: Text(_starting ? '시작 확인 중…' : '업데이트 검토'),
+        ),
+    ];
+    if (actions.isEmpty) return null;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(
+        AppSpace.x24,
+        0,
+        AppSpace.x24,
+        AppSpace.x12,
+      ),
       child: Wrap(
         alignment: WrapAlignment.end,
-        crossAxisAlignment: WrapCrossAlignment.center,
-        spacing: 8,
-        runSpacing: 4,
-        children: [
-          if (_statusError != null && !_running)
-            TextButton.icon(
-              onPressed: _reading || _starting ? null : _refresh,
-              icon: const Icon(Icons.refresh, size: 18),
-              label: const Text('상태 다시 확인'),
-            ),
-          TextButton(
-            onPressed: _starting || _picking
-                ? null
-                : () => Navigator.pop(context),
-            child: const Text('닫기'),
-          ),
-          if (_showStatus && !_running)
-            OutlinedButton.icon(
-              onPressed:
-                  !_controller.isLive ||
-                      _statusError != null ||
-                      _reading ||
-                      _starting
-                  ? null
-                  : () {
-                      _path.clear();
-                      setState(() {
-                        _preparing = true;
-                        _startError = null;
-                      });
-                    },
-              icon: const Icon(Icons.add, size: 18),
-              label: const Text('다른 업데이트 준비'),
-            ),
-          if (!_showStatus && _controller.isLive)
-            FilledButton.icon(
-              key: const ValueKey('firmware-review'),
-              onPressed: _canConfirm ? _confirmAndStart : null,
-              icon: const Icon(Icons.fact_check_outlined, size: 18),
-              label: Text(_starting ? '시작 확인 중…' : '업데이트 검토'),
-            ),
-        ],
+        spacing: AppSpace.x8,
+        runSpacing: AppSpace.x4,
+        children: actions,
       ),
-    ),
-  );
+    );
+  }
 }
 
 class _StartConfirmation extends StatelessWidget {
@@ -769,11 +734,6 @@ String _transmission(RolloutModule module) => module.total <= 0
     : '${_number.format(module.sent)} / ${_number.format(module.total)} 바이트'
           ' · ${(module.progress * 100).round()}%';
 
-const _title = TextStyle(
-  fontSize: 22,
-  fontWeight: FontWeight.w800,
-  color: AppColors.textPrimary,
-);
 const _section = TextStyle(
   fontSize: 16,
   fontWeight: FontWeight.w800,
@@ -830,22 +790,6 @@ Widget _notice(IconData icon, String text, {bool alert = false}) {
         ],
       ),
     ),
-  );
-}
-
-class _IconTile extends StatelessWidget {
-  const _IconTile(this.icon);
-
-  final IconData icon;
-  @override
-  Widget build(BuildContext context) => Container(
-    width: 44,
-    height: 44,
-    decoration: BoxDecoration(
-      color: _info.$2,
-      borderRadius: BorderRadius.circular(12),
-    ),
-    child: Icon(icon, size: 24, color: _info.$1),
   );
 }
 
