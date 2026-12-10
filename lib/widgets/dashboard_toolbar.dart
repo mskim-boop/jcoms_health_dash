@@ -17,6 +17,8 @@ class DashboardToolbar extends StatelessWidget {
     required this.onFirmwareUpdate,
     this.dashboardUpdate,
     this.onDashboardUpdate,
+    this.autoUpdateWaitsForAlerts = false,
+    this.autoUpdateError,
   });
 
   final VoidCallback onAlerts;
@@ -27,6 +29,32 @@ class DashboardToolbar extends StatelessWidget {
   /// Version of a newer dashboard build on the hub; shows the update button.
   final String? dashboardUpdate;
   final VoidCallback? onDashboardUpdate;
+  final bool autoUpdateWaitsForAlerts;
+  final String? autoUpdateError;
+
+  Widget _updateAction(bool compact) {
+    final button = FilledButton.tonalIcon(
+      key: const ValueKey('dashboard-app-update'),
+      onPressed: onDashboardUpdate,
+      icon: const Icon(Icons.system_update_rounded, size: 18),
+      label: Text(compact ? '새 버전' : '새 버전 업데이트'),
+    );
+    final error = autoUpdateError;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (error == null)
+          button
+        else
+          Tooltip(message: '자동 설치 실패: $error\n30분 뒤 다시 시도', child: button),
+        if (autoUpdateWaitsForAlerts)
+          const Text(
+            '알림 처리 후 자동 설치',
+            style: TextStyle(fontSize: 12, color: AppColors.textPrimary),
+          ),
+      ],
+    );
+  }
 
   @override
   Widget build(BuildContext context) => LayoutBuilder(
@@ -61,13 +89,7 @@ class DashboardToolbar extends StatelessWidget {
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [
                 const _SourceStatus(),
-                if (dashboardUpdate != null)
-                  FilledButton.tonalIcon(
-                    key: const ValueKey('dashboard-app-update'),
-                    onPressed: onDashboardUpdate,
-                    icon: const Icon(Icons.system_update_rounded, size: 18),
-                    label: Text(compact ? '새 버전' : '새 버전 업데이트'),
-                  ),
+                if (dashboardUpdate != null) _updateAction(compact),
                 _DashboardClock(compact: compact),
                 OutlinedButton.icon(
                   onPressed: onAlerts,

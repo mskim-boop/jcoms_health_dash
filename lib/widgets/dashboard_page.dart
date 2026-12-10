@@ -148,6 +148,24 @@ class _DashboardPageState extends State<DashboardPage> {
     final width = constraints.maxWidth - 2 * _dashboardInset;
     final compactHeader = width < 1000 || constraints.maxHeight < 840;
     final controller = context.watch<DashboardController>();
+    final release = controller.dashboardUpdate;
+    final updateSeconds = controller.autoUpdateSecondsLeft;
+    final installingUpdate = controller.installingUpdate;
+    void showUpdate() => showDashboardUpdateDialog(context, controller);
+    final updateBanner = switch ((installingUpdate, release, updateSeconds)) {
+      (true, _, _) => DashboardUpdateBanner.downloading(
+        bytesReceived: controller.updateReceived,
+        totalBytes: release?.size,
+      ),
+      (false, final release?, final seconds?) =>
+        DashboardUpdateBanner.countdown(
+          release: release,
+          secondsLeft: seconds,
+          onInstall: showUpdate,
+          onPostpone: controller.postponeAutoUpdate,
+        ),
+      _ => null,
+    };
     final all = controller.allBeds
         .map(
           (bed) =>
@@ -207,11 +225,16 @@ class _DashboardPageState extends State<DashboardPage> {
                   onSettings: () => showGlobalSettings(context, controller),
                   onFirmwareUpdate: () =>
                       showFirmwareRolloutDialog(context, controller),
-                  dashboardUpdate: controller.dashboardUpdate?.version,
-                  onDashboardUpdate: () =>
-                      showDashboardUpdateDialog(context, controller),
+                  dashboardUpdate: release?.version,
+                  onDashboardUpdate: installingUpdate ? null : showUpdate,
+                  autoUpdateWaitsForAlerts: controller.autoUpdateWaitsForAlerts,
+                  autoUpdateError: controller.autoUpdateError,
                 ),
                 SizedBox(height: compactHeader ? 7 : 14),
+                if (updateBanner != null) ...[
+                  updateBanner,
+                  SizedBox(height: compactHeader ? 7 : 14),
+                ],
                 _DashboardHeader(
                   alert: featured,
                   onAlert: () => _showAlerts(controller, openPending: true),
