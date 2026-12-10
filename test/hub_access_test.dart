@@ -86,7 +86,16 @@ void main() {
       accessCode: 'wrong-token-0123456789abcd.$fingerprint',
     );
     try {
-      await expectLater(hub.dashboardRelease(), throwsA(isA<StateError>()));
+      await expectLater(
+        hub.dashboardRelease(),
+        throwsA(
+          isA<StateError>().having(
+            (e) => e.message,
+            'message',
+            contains('허브 접속 코드가 맞지 않습니다'),
+          ),
+        ),
+      );
     } finally {
       hub.close();
     }

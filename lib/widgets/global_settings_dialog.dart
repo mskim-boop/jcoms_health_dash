@@ -148,6 +148,7 @@ class _GlobalSettingsState extends State<_GlobalSettings>
   bool _saving = false;
   String? _error;
   late bool _live = widget.controller.settings.hubUrl != null;
+  late bool _autoUpdate = widget.controller.settings.autoUpdate;
   late final _hub = TextEditingController(
     text: widget.controller.settings.hubUrl ?? MonitorSettings.defaultHubUrl,
   );
@@ -239,6 +240,7 @@ class _GlobalSettingsState extends State<_GlobalSettings>
           hubAccessCode: _live && hub.startsWith('https://') ? code : null,
           hospitalName: hospital,
           layoutPresets: widget.controller.settings.layoutPresets,
+          autoUpdate: _autoUpdate,
         ),
       );
       if (mounted) Navigator.of(context).pop(true);
@@ -483,6 +485,28 @@ class _GlobalSettingsState extends State<_GlobalSettings>
             onChanged: (_) => _change(() {}),
           ),
         ],
+        const Divider(height: 22),
+        Material(
+          type: MaterialType.transparency,
+          child: SwitchListTile(
+            key: const Key('auto-update-switch'),
+            contentPadding: EdgeInsets.zero,
+            secondary: const Icon(
+              Icons.system_update_rounded,
+              color: AppColors.floorBtnSelected,
+            ),
+            title: const Text(
+              '새 버전 자동 설치',
+              style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
+            ),
+            subtitle: const Text(
+              '처리할 알림이 없을 때 1분 안내 후 설치하고 다시 켭니다. '
+              '끄면 [새 버전 업데이트] 버튼으로만 설치합니다.',
+            ),
+            value: _autoUpdate,
+            onChanged: (value) => _change(() => _autoUpdate = value),
+          ),
+        ),
       ],
     ),
   );
