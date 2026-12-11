@@ -50,6 +50,9 @@ class DashboardController extends ChangeNotifier {
   String? _hubKey;
   List<HubModule> _modules = const [];
   int _moduleTick = 0;
+  // A live tick is queued or running. Ticks must not pile up in the save
+  // queue behind a slow hub, or a settings save waits for all of them.
+  bool _ticking = false;
   final AppUpdater _updater;
   final void Function() _exitApp;
   DashboardRelease? _dashboardUpdate;
@@ -612,6 +615,8 @@ class DashboardController extends ChangeNotifier {
     if (_disposed || _timer != null) return;
     if (_vitals.isLive) {
       _timer = Timer.periodic(kLiveTick, (_) {
+        if (_ticking) return;
+        _ticking = true;
         unawaited(
           _queueSave(() async {
             if (_disposed) return;
@@ -623,7 +628,7 @@ class DashboardController extends ChangeNotifier {
             await _scanAlerts();
             _stepAutoUpdate();
             if (!_disposed) notifyListeners();
-          }),
+          }).whenComplete(() => _ticking = false),
         );
       });
       return;
