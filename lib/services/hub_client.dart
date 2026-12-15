@@ -612,7 +612,11 @@ class HubClient {
     String serial,
     Map<String, double> geometry,
   ) async => LearnStatus.fromJson(
-    await _call('POST', '/api/learn', {'serial': serial, 'geometry': geometry})
+    // The hub waits up to 15 s for a module that is reconnecting.
+    await _call('POST', '/api/learn', {
+          'serial': serial,
+          'geometry': geometry,
+        }, const Duration(seconds: 25))
         as Map<String, dynamic>,
   );
 
@@ -713,12 +717,16 @@ class HubClient {
   );
 
   /// Networks [serial] sees now, strongest first (takes about 5 s; the
-  /// module keeps measuring).
+  /// module keeps measuring). A module between two connections is waited for
+  /// up to 15 s by the hub.
   Future<List<ScannedWifi>> scanWifi(String serial) async {
     final data =
-        await _call('POST', '/api/wifi/scan', {
-              'serial': serial,
-            }, const Duration(seconds: 25))
+        await _call(
+              'POST',
+              '/api/wifi/scan',
+              {'serial': serial},
+              const Duration(seconds: 45),
+            ) // reconnect wait 15 s + scan up to 20 s
             as Map<String, dynamic>;
     return [
       for (final n in data['networks'] as List<dynamic>)
