@@ -127,7 +127,7 @@ void main() {
       expect(controller.startedPaths, [_bin]);
       expect(find.text('업데이트 진행 중'), findsOneWidget);
       expect(find.text('2 / 5개 처리'), findsOneWidget);
-      expect(find.text('302-2 · HRS-2026-0002'), findsOneWidget);
+      expect(find.text('302-2 · JCC-2026-0002'), findsOneWidget);
       expect(find.text('524,288 / 2,097,152 바이트 · 25%'), findsOneWidget);
       final scroll = find.descendant(
         of: find.byType(FirmwareRolloutPanel),
@@ -354,25 +354,25 @@ Future<void> _tap(WidgetTester tester, Finder finder) async {
 }
 
 const _confirmed = RolloutModule(
-  serial: 'HRS-2026-0001',
+  serial: 'JCC-2026-0001',
   label: '302-1',
   state: 'confirmed',
   fromBuild: '2.6.0',
   build: '2.7.1',
 );
 const _offline = RolloutModule(
-  serial: 'HRS-2026-0003',
+  serial: 'JCC-2026-0003',
   state: 'skipped',
   reason: 'offline',
 );
 const _running = FirmwareRollout(
   state: 'running',
   file: _bin,
-  current: 'HRS-2026-0002',
+  current: 'JCC-2026-0002',
   modules: [
     _confirmed,
     RolloutModule(
-      serial: 'HRS-2026-0002',
+      serial: 'JCC-2026-0002',
       label: '302-2',
       state: 'updating',
       fromBuild: '2.6.0',
@@ -381,8 +381,8 @@ const _running = FirmwareRollout(
       total: 2097152,
     ),
     _offline,
-    RolloutModule(serial: 'HRS-2026-0004', label: '302-4', state: 'pending'),
-    RolloutModule(serial: 'HRS-2026-0005', state: 'pending'),
+    RolloutModule(serial: 'JCC-2026-0004', label: '302-4', state: 'pending'),
+    RolloutModule(serial: 'JCC-2026-0005', state: 'pending'),
   ],
 );
 const _stopped = FirmwareRollout(
@@ -392,7 +392,7 @@ const _stopped = FirmwareRollout(
   modules: [
     _confirmed,
     RolloutModule(
-      serial: 'HRS-2026-0002',
+      serial: 'JCC-2026-0002',
       label: '302-2',
       state: 'rolled_back',
       reason: '확인 응답이 없어 되돌렸습니다.',
@@ -401,11 +401,11 @@ const _stopped = FirmwareRollout(
     ),
     _offline,
     RolloutModule(
-      serial: 'HRS-2026-0004',
+      serial: 'JCC-2026-0004',
       label: '302-4',
       state: 'not_started',
     ),
-    RolloutModule(serial: 'HRS-2026-0005', state: 'not_started'),
+    RolloutModule(serial: 'JCC-2026-0005', state: 'not_started'),
   ],
 );
 
@@ -423,11 +423,11 @@ class _RolloutController extends DashboardController {
   bool get isLive => live;
   @override
   List<HubModule> get modules => const [
-    HubModule(serial: 'HRS-2026-0001', label: '302-1', online: true),
-    HubModule(serial: 'HRS-2026-0002', label: '302-2', online: true),
-    HubModule(serial: 'HRS-2026-0003', online: false),
-    HubModule(serial: 'HRS-2026-0004', label: '302-4', online: true),
-    HubModule(serial: 'HRS-2026-0005', online: true),
+    HubModule(serial: 'JCC-2026-0001', label: '302-1', online: true),
+    HubModule(serial: 'JCC-2026-0002', label: '302-2', online: true),
+    HubModule(serial: 'JCC-2026-0003', online: false),
+    HubModule(serial: 'JCC-2026-0004', label: '302-4', online: true),
+    HubModule(serial: 'JCC-2026-0005', online: true),
   ];
 
   @override

@@ -13,7 +13,7 @@ import 'package:rhc_monitor/state/dashboard_controller.dart';
 import 'package:rhc_monitor/widgets/bed_zone_plan.dart';
 import 'package:rhc_monitor/widgets/registration_dialog.dart';
 
-const _serial = 'HRS-2026-0001';
+const _serial = 'JCC-2026-0001';
 const _profile = <String, double>{
   'height': 2.4,
   'left': -.6,
@@ -639,7 +639,7 @@ void main() {
     expect(find.text('설치 정보를 먼저 저장해 주세요.'), findsWidgets);
 
     await _tap(tester, '$_serial (현재)');
-    await _tap(tester, 'HRS-2026-0002 · 수신 중 / 미설치');
+    await _tap(tester, 'JCC-2026-0002 · 수신 중 / 미설치');
     expect(controller.geometry, isNull);
     expect(controller.installationSerials, isEmpty);
     expect(tester.widget<FilledButton>(start).onPressed, isNull);
@@ -653,7 +653,7 @@ void main() {
     await tester.sendKeyEvent(LogicalKeyboardKey.enter);
     await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
     await tester.pumpAndSettle();
-    expect(controller.installationSerials, ['HRS-2026-0002']);
+    expect(controller.installationSerials, ['JCC-2026-0002']);
     expect(controller.installationWrites.single.heightCm, 270);
     expect(_zone(tester).toGeometry(), draft.toGeometry());
     expect(find.text('설치 정보를 저장했습니다.'), findsOneWidget);
@@ -713,16 +713,16 @@ void main() {
     await _tap(tester, '설치 안 함');
     await _tap(tester, '직접 입력…');
     await _tap(tester, '설치 저장');
-    expect(find.text('HRS-2026-0001 형식으로 입력해 주세요.'), findsOneWidget);
+    expect(find.text('JCC-2026-0001 형식으로 입력해 주세요.'), findsOneWidget);
     await tester.enterText(
-      find.widgetWithText(TextFormField, 'HRS-2026-0001'),
-      'HRS-2026-0003',
+      find.widgetWithText(TextFormField, 'JCC-2026-0001'),
+      'JCC-2026-0003',
     );
     await _tap(tester, '설치 저장');
-    expect(controller.installationSerials, ['', 'HRS-2026-0003']);
+    expect(controller.installationSerials, ['', 'JCC-2026-0003']);
     expect(find.text('연결 안 됨'), findsOneWidget);
     expect(tester.widget<FilledButton>(start).onPressed, isNull);
-    controller.onlineSerials.add('HRS-2026-0003');
+    controller.onlineSerials.add('JCC-2026-0003');
     controller.notifyListeners();
     await tester.pumpAndSettle();
     expect(tester.widget<FilledButton>(start).onPressed, isNotNull);
@@ -878,7 +878,7 @@ class _FakeController extends DashboardController {
 
   ModuleInstallation? installation;
   String? assignedSerial = _serial;
-  final onlineSerials = <String>{_serial, 'HRS-2026-0002'};
+  final onlineSerials = <String>{_serial, 'JCC-2026-0002'};
   final installationSerials = <String>[];
   Map<String, double>? geometry;
   LearnStatus? job;
@@ -899,7 +899,7 @@ class _FakeController extends DashboardController {
   List<HubModule> get modules => [
     for (final serial in {
       _serial,
-      'HRS-2026-0002',
+      'JCC-2026-0002',
       ...[?assignedSerial],
     })
       HubModule(

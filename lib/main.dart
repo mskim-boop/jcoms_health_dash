@@ -20,7 +20,7 @@ class RhcMonitorApp extends StatelessWidget {
     return ChangeNotifierProvider(
       create: (_) => createController()..init(),
       child: MaterialApp(
-        title: 'JCOMS V2',
+        title: 'JcomsCare',
         debugShowCheckedModeBanner: false,
         theme: buildAppTheme(),
         home: const _DashboardHome(),

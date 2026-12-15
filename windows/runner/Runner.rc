@@ -89,13 +89,13 @@ BEGIN
     BEGIN
         BLOCK "040904e4"
         BEGIN
-            VALUE "CompanyName", "com.incare24" "\0"
-            VALUE "FileDescription", "JCOMS V2" "\0"
+            VALUE "CompanyName", "JCOMS" "\0"
+            VALUE "FileDescription", "JcomsCare" "\0"
             VALUE "FileVersion", VERSION_AS_STRING "\0"
             VALUE "InternalName", "JCOMS V2" "\0"
             VALUE "LegalCopyright", "Copyright (C) 2026 com.incare24. All rights reserved." "\0"
             VALUE "OriginalFilename", "rhc_monitor_v2.exe" "\0"
-            VALUE "ProductName", "JCOMS V2" "\0"
+            VALUE "ProductName", "JcomsCare" "\0"
             VALUE "ProductVersion", VERSION_AS_STRING "\0"
         END
     END

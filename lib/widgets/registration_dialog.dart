@@ -1334,13 +1334,13 @@ class _BedSettingsDialogState extends State<BedSettingsDialog>
         _field(
           _manualSerial,
           '모듈 시리얼',
-          hint: 'HRS-2026-0001',
+          hint: 'JCC-2026-0001',
           maxLength: 13,
           enabled: enabled,
           onChanged: markEdited,
           validator: (value) => HubClient.serialPattern.hasMatch(value)
               ? null
-              : 'HRS-2026-0001 형식으로 입력해 주세요.',
+              : 'JCC-2026-0001 형식으로 입력해 주세요.',
         ),
       ],
     ]);

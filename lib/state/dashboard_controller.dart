@@ -329,7 +329,7 @@ class DashboardController extends ChangeNotifier {
       await hub.unassign(current!);
     } else {
       if (!HubClient.serialPattern.hasMatch(serial)) {
-        throw StateError('모듈 시리얼은 HRS-2026-0001 형식입니다.');
+        throw StateError('모듈 시리얼은 JCC-2026-0001 형식입니다.');
       }
       await hub.install(
         serial,

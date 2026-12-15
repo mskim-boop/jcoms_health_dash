@@ -7,8 +7,8 @@ import 'package:rhc_monitor/state/dashboard_controller.dart';
 import 'package:rhc_monitor/theme/app_theme.dart';
 import 'package:rhc_monitor/widgets/module_hub_address_dialog.dart';
 
-const a = 'HRS-2026-0001';
-const b = 'HRS-2026-0002';
+const a = 'JCC-2026-0001';
+const b = 'JCC-2026-0002';
 const existing = '192.0.2.1:55011';
 const refused = '192.0.2.88';
 
@@ -227,13 +227,13 @@ void main() {
         status: 'applying',
         target: '192.0.2.91:55011',
       );
-      fake.entries['HRS-2026-0003'] = address(
-        'HRS-2026-0003',
+      fake.entries['JCC-2026-0003'] = address(
+        'JCC-2026-0003',
         status: 'failed',
         reason: 'firmware has no hub address support',
       );
-      fake.entries['HRS-2026-0004'] = address(
-        'HRS-2026-0004',
+      fake.entries['JCC-2026-0004'] = address(
+        'JCC-2026-0004',
         status: 'applied',
       );
       await mount(tester, fake);
@@ -300,7 +300,7 @@ void main() {
     (tester) async {
       final fake = FakeHubController();
       for (var i = 3; i <= 22; i++) {
-        final serial = 'HRS-2026-${i.toString().padLeft(4, '0')}';
+        final serial = 'JCC-2026-${i.toString().padLeft(4, '0')}';
         fake.entries[serial] = address(serial);
       }
       await mount(tester, fake);
