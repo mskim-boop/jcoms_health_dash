@@ -29,7 +29,7 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(find.bySemanticsLabel('JCOMS'), findsOneWidget);
+      expect(find.bySemanticsLabel('JcomsCare'), findsOneWidget);
       expect(find.byIcon(Icons.schedule_outlined), findsOneWidget);
       for (final title in ['모니터링', '통계', '정보등록', '사용자', '센서 현황']) {
         expect(find.text(title), findsNothing);

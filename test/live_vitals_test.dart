@@ -18,7 +18,7 @@ Map<String, dynamic> hubRow({
   bool fall = false,
   String ts = '2026-12-07 16:40:00',
 }) => {
-  'serial': 'HRS-2026-0001',
+  'serial': 'JCC-2026-0001',
   'label': label,
   'online': online,
   'ts': online ? ts : null,

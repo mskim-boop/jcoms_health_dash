@@ -9,8 +9,8 @@ import 'package:rhc_monitor/state/dashboard_controller.dart';
 import 'package:rhc_monitor/theme/app_theme.dart';
 import 'package:rhc_monitor/widgets/module_wifi_dialog.dart';
 
-const a = 'HRS-2026-0001';
-const b = 'HRS-2026-0002';
+const a = 'JCC-2026-0001';
+const b = 'JCC-2026-0002';
 
 ModuleWifi wifi(
   String serial,

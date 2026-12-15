@@ -66,7 +66,7 @@ class ModuleInstallation {
       jsonEncode((other ?? const ModuleInstallation()).toJson());
 }
 
-/// One HRS module as the MedicalRadar hub reports it (`GET /api/devices`).
+/// One radar module as the MedicalRadar hub reports it (`GET /api/devices`).
 class HubModule {
   const HubModule({
     required this.serial,
@@ -455,7 +455,8 @@ class HubClient {
   /// Access code for a hub on another PC (https://), null for this PC's hub.
   final HubAccess? _access;
 
-  static final serialPattern = RegExp(r'^HRS-\d{4}-\d{4}$');
+  /// JCC-2026-0001; HRS-... is how modules were numbered before 2026-12-15 (the hub takes both).
+  static final serialPattern = RegExp(r'^(JCC|HRS)-\d{4}-\d{4}$');
 
   /// Korean text for the hub's known refusals (hub_api.py); null otherwise.
   static String? explainHubError(String message) {

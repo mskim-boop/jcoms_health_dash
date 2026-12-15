@@ -13,8 +13,8 @@ import 'package:rhc_monitor/state/dashboard_controller.dart';
 class FakeHub {
   late HttpServer server;
   final assigned = <String, String?>{
-    'HRS-2026-0001': null,
-    'HRS-2026-0002': null,
+    'JCC-2026-0001': null,
+    'JCC-2026-0002': null,
   };
   final values = <String, Map<String, dynamic>>{};
   final posts = <Map<String, dynamic>>[];
@@ -109,7 +109,7 @@ class FakeHub {
         }
       } else if (action == 'scan') {
         posts.add({'route': path, ...json});
-        body = json['serial'] == 'HRS-2026-0001'
+        body = json['serial'] == 'JCC-2026-0001'
             ? {
                 'serial': json['serial'],
                 'networks': [
@@ -179,7 +179,7 @@ class FakeHub {
           rollout = {
             'state': 'running',
             'file': 'hrs_com3_wifi.bin',
-            'current': 'HRS-2026-0001',
+            'current': 'JCC-2026-0001',
             'modules': [
               for (final e in assigned.entries)
                 {
@@ -348,7 +348,7 @@ void main() {
   test('client lists modules and installs with the action header', () async {
     final client = HubClient(hub.url);
     await client.install(
-      'HRS-2026-0001',
+      'JCC-2026-0001',
       '302',
       1,
       const ModuleInstallation(heightCm: 210, mount: 'wall', installer: '김'),
@@ -361,11 +361,11 @@ void main() {
     ); // empty values are not sent
     final modules = await client.modules();
     expect(
-      modules.firstWhere((m) => m.serial == 'HRS-2026-0001').label,
+      modules.firstWhere((m) => m.serial == 'JCC-2026-0001').label,
       '302-1',
     );
-    await client.unassign('HRS-2026-0001');
-    expect(hub.assigned['HRS-2026-0001'], isNull);
+    await client.unassign('JCC-2026-0001');
+    expect(hub.assigned['JCC-2026-0001'], isNull);
     expect(hub.posts.last['path'], '/api/uninstall');
     client.close();
   });
@@ -383,17 +383,17 @@ void main() {
       mount: 'ceiling',
       position: '침대 머리맡',
     );
-    await controller.assignModule(bed1, 'HRS-2026-0001', values);
+    await controller.assignModule(bed1, 'JCC-2026-0001', values);
     final read = controller.moduleInstallation('302-1')!;
     expect(read.sameValues(values), isTrue);
     expect(read.installedAt, '2026-12-08 11:00:00');
     final sent = hub.posts.length;
-    await controller.assignModule(bed1, 'HRS-2026-0001', values);
-    await controller.assignModule(bed1, 'HRS-2026-0001'); // no values: keep
+    await controller.assignModule(bed1, 'JCC-2026-0001', values);
+    await controller.assignModule(bed1, 'JCC-2026-0001'); // no values: keep
     expect(hub.posts.length, sent);
     await controller.assignModule(
       bed1,
-      'HRS-2026-0001',
+      'JCC-2026-0001',
       const ModuleInstallation(heightCm: 220, mount: 'ceiling'),
     );
     expect(hub.posts.length, sent + 1); // changed values: new installation
@@ -411,7 +411,7 @@ void main() {
       );
       await controller.init();
       await expectLater(
-        controller.startLearn('HRS-2026-0002', {'height': 2.9}),
+        controller.startLearn('JCC-2026-0002', {'height': 2.9}),
         throwsA(
           isA<StateError>().having(
             (e) => e.message,
@@ -421,22 +421,22 @@ void main() {
         ), // not installed: the hub's English refusal, shown in Korean
       );
       final bed1 = controller.allBeds.firstWhere((b) => b.label == '302-1');
-      await controller.assignModule(bed1, 'HRS-2026-0001');
-      final before = await controller.learnStatus('HRS-2026-0001');
+      await controller.assignModule(bed1, 'JCC-2026-0001');
+      final before = await controller.learnStatus('JCC-2026-0001');
       expect(before.job, isNull);
       expect(before.geometry!['height'], 2.9);
       expect(before.geometry!['front'], -1.0);
-      final started = await controller.startLearn('HRS-2026-0001', {
+      final started = await controller.startLearn('JCC-2026-0001', {
         'height': 2.8,
         'margin': 0.8,
       });
       expect((started.state, started.running), ('preparing', true));
       expect(hub.posts.last['geometry'], {'height': 2.8, 'margin': 0.8});
       expect(
-        (await controller.learnStatus('HRS-2026-0001')).job!.running,
+        (await controller.learnStatus('JCC-2026-0001')).job!.running,
         isTrue,
       );
-      final done = (await controller.learnStatus('HRS-2026-0001')).job!;
+      final done = (await controller.learnStatus('JCC-2026-0001')).job!;
       expect((done.done, done.running, done.progress), (true, false, 1.0));
       expect(
         (done.previousFloorBaselineDb, done.floorBaselineDb),
@@ -487,10 +487,10 @@ void main() {
       'path': 'C:/hub/firmware/hrs_com3_wifi.bin',
     }); // the body arrived (sized, not chunked)
     final status = (await controller.firmwareRolloutStatus())!;
-    expect(status.current, 'HRS-2026-0001');
+    expect(status.current, 'JCC-2026-0001');
     expect(status.modules.map((m) => (m.serial, m.state)), [
-      ('HRS-2026-0001', 'updating'),
-      ('HRS-2026-0002', 'pending'),
+      ('JCC-2026-0001', 'updating'),
+      ('JCC-2026-0002', 'pending'),
     ]);
     expect(status.modules.first.progress, 0.5);
     expect(status.count('pending'), 1);
@@ -503,10 +503,10 @@ void main() {
       assignmentStore: AssignmentStore(directory: dir),
     );
     await controller.init();
-    final none = await controller.moduleHubAddress('HRS-2026-0001');
+    final none = await controller.moduleHubAddress('JCC-2026-0001');
     expect((none.wantedAddress, none.hasReport), (null, false));
     await expectLater(
-      controller.setModuleHubAddress(['HRS-2026-0001'], '10.9.9.9'),
+      controller.setModuleHubAddress(['JCC-2026-0001'], '10.9.9.9'),
       throwsA(
         isA<StateError>().having(
           (e) => e.message,
@@ -516,33 +516,33 @@ void main() {
       ),
     );
     final moved = await controller.setModuleHubAddress(
-      ['HRS-2026-0001', 'HRS-2026-0002'],
+      ['JCC-2026-0001', 'JCC-2026-0002'],
       '192.168.0.20',
       port: 55011,
     );
     expect(hub.posts.last, {
       'route': '/api/hub-address',
-      'serials': ['HRS-2026-0001', 'HRS-2026-0002'],
+      'serials': ['JCC-2026-0001', 'JCC-2026-0002'],
       'address': '192.168.0.20',
       'port': 55011,
     });
     expect(moved.map((m) => (m.serial, m.wantedAddress, m.wantedState)), [
-      ('HRS-2026-0001', '192.168.0.20:55011', 'pending'),
-      ('HRS-2026-0002', '192.168.0.20:55011', 'pending'),
+      ('JCC-2026-0001', '192.168.0.20:55011', 'pending'),
+      ('JCC-2026-0002', '192.168.0.20:55011', 'pending'),
     ]);
-    final one = await controller.moduleHubAddress('HRS-2026-0001');
+    final one = await controller.moduleHubAddress('JCC-2026-0001');
     expect(
       (one.hub, one.hubState, one.online),
       ('192.168.0.10:55011', 'confirmed', true),
     );
     await controller.setModuleHubAddress(
-      ['HRS-2026-0001'],
+      ['JCC-2026-0001'],
       '10.9.9.9',
       force: true,
     );
     expect(hub.posts.last['force'], true);
     final forgot = await controller.setModuleHubAddress([
-      'HRS-2026-0002',
+      'JCC-2026-0002',
     ], null);
     expect(forgot.single.wantedAddress, isNull);
     expect(hub.posts.last.containsKey('port'), false);
@@ -563,10 +563,10 @@ void main() {
       assignmentStore: AssignmentStore(directory: dir),
     );
     await controller.init();
-    final none = await controller.moduleWifi('HRS-2026-0001');
+    final none = await controller.moduleWifi('JCC-2026-0001');
     expect((none.wantedState, none.hasReport), (null, false));
     await expectLater(
-      controller.setModuleWifi(['HRS-2026-0001'], []),
+      controller.setModuleWifi(['JCC-2026-0001'], []),
       throwsA(
         isA<StateError>().having(
           (e) => e.message,
@@ -576,20 +576,20 @@ void main() {
       ),
     );
     final saved = await controller.setModuleWifi(
-      ['HRS-2026-0001', 'HRS-2026-0002'],
+      ['JCC-2026-0001', 'JCC-2026-0002'],
       const [
         WifiNetworkInput('ward-3f', 'secret123'),
         WifiNetworkInput('office'),
         WifiNetworkInput('guest', ''),
       ],
     );
-    expect(saved.map((w) => w.serial), ['HRS-2026-0001', 'HRS-2026-0002']);
+    expect(saved.map((w) => w.serial), ['JCC-2026-0001', 'JCC-2026-0002']);
     expect(hub.posts.last['networks'], [
       {'ssid': 'ward-3f', 'password': 'secret123'},
       {'ssid': 'office'}, // left out: the hub or the module keeps it
       {'ssid': 'guest', 'password': ''},
     ]);
-    final one = await controller.moduleWifi('HRS-2026-0001');
+    final one = await controller.moduleWifi('JCC-2026-0001');
     expect(one.wantedState, 'pending');
     expect(one.wantedNetworks.map((n) => (n.ssid, n.password)), [
       ('ward-3f', 'set'),
@@ -601,13 +601,13 @@ void main() {
       ('office', -51, 1, true),
     );
     expect((await controller.allModuleWifi()).length, 2);
-    final seen = await controller.scanModuleWifi('HRS-2026-0001');
+    final seen = await controller.scanModuleWifi('JCC-2026-0001');
     expect(seen.map((n) => (n.ssid, n.rssi, n.secured)), [
       ('office', -45, true),
       ('guest', -80, false),
     ]);
     await expectLater(
-      controller.scanModuleWifi('HRS-2026-0002'),
+      controller.scanModuleWifi('JCC-2026-0002'),
       throwsA(
         isA<StateError>().having(
           (e) => e.message,
@@ -677,23 +677,23 @@ void main() {
     final bed2 = controller.allBeds.firstWhere((b) => b.label == '302-2');
     expect(controller.vitalFor(bed1), isNull); // nothing assigned yet
 
-    await controller.assignModule(bed1, 'HRS-2026-0001');
-    expect(controller.moduleSerial('302-1'), 'HRS-2026-0001');
+    await controller.assignModule(bed1, 'JCC-2026-0001');
+    expect(controller.moduleSerial('302-1'), 'JCC-2026-0001');
     expect(controller.vitalFor(bed1)!.heart, 70.0);
 
     // The second module takes bed 1; the first one is left unassigned.
-    await controller.assignModule(bed1, 'HRS-2026-0002');
-    expect(controller.moduleSerial('302-1'), 'HRS-2026-0002');
+    await controller.assignModule(bed1, 'JCC-2026-0002');
+    expect(controller.moduleSerial('302-1'), 'JCC-2026-0002');
     expect(controller.vitalFor(bed1)!.heart, 80.0);
-    await controller.assignModule(bed2, 'HRS-2026-0001');
-    expect(controller.moduleSerial('302-2'), 'HRS-2026-0001');
+    await controller.assignModule(bed2, 'JCC-2026-0001');
+    expect(controller.moduleSerial('302-2'), 'JCC-2026-0001');
 
     await controller.assignModule(bed2, '');
     expect(controller.moduleSerial('302-2'), isNull);
     expect(controller.vitalFor(bed2), isNull);
     // Unchanged serial sends nothing.
     final before = hub.posts.length;
-    await controller.assignModule(bed1, 'HRS-2026-0002');
+    await controller.assignModule(bed1, 'JCC-2026-0002');
     expect(hub.posts.length, before);
     await expectLater(
       controller.assignModule(bed1, 'bad'),

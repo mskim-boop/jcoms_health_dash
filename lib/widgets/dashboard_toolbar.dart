@@ -87,11 +87,11 @@ class DashboardToolbar extends StatelessWidget {
             runSpacing: 6,
             children: [
               Image.asset(
-                'assets/icons/jcoms.png',
-                width: compact ? 106 : 128,
-                height: 38,
+                'assets/icons/jcomscare_logo.png',
+                width: compact ? 160 : 196,
+                height: compact ? 38 : 46,
                 fit: BoxFit.contain,
-                semanticLabel: 'JCOMS',
+                semanticLabel: 'JcomsCare',
               ),
               Wrap(
                 spacing: compact ? AppSpace.x8 : AppSpace.x12,
