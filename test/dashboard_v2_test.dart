@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:io';
 
+// Keep the same Material components as the dashboard.
+// ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -15,9 +17,62 @@ import 'package:rhc_monitor/services/patient_repository.dart';
 import 'package:rhc_monitor/services/vital_data_service.dart';
 import 'package:rhc_monitor/state/dashboard_controller.dart';
 import 'package:rhc_monitor/widgets/alert_presentation.dart';
+import 'package:rhc_monitor/widgets/alert_history.dart';
 import 'package:rhc_monitor/widgets/dashboard_bed.dart';
 
 void main() {
+  testWidgets('old and new fall journal reasons retain the red severity', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(1280, 800));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final history = AlertStatistics.fromMeasurements([], (_) => []);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: AlertHistory(
+            history: history,
+            journal: [
+              for (final (patient, reason) in [
+                ('이전 기록', '낙상 위험 · 심박 주의 64 BPM'),
+                ('새 기록', '낙상 의심'),
+                ('주의 기록', '낙상 주의'),
+                ('심박 기록', '심박 위험 55 BPM'),
+              ])
+                {
+                  'bed': '201-1',
+                  'patient': patient,
+                  'reason': reason,
+                  'action': '조치완료',
+                  'time': '2026-12-21T00:00:00Z',
+                },
+            ],
+          ),
+        ),
+      ),
+    );
+    await _tap(tester, find.text('조치 기록'));
+    expect(find.text('낙상 위험 · 심박 주의 64 BPM'), findsNothing);
+    expect(find.text('낙상 의심 · 심박 주의 64 BPM'), findsOneWidget);
+    expect(find.text('낙상 의심'), findsOneWidget);
+    expect(find.text('심박 위험 55 BPM'), findsOneWidget);
+    expect(find.text('낙상 주의'), findsOneWidget);
+    for (final (patient, condition) in [
+      ('이전 기록', BedCondition.danger),
+      ('새 기록', BedCondition.danger),
+      ('주의 기록', BedCondition.caution),
+      ('심박 기록', BedCondition.danger),
+    ]) {
+      final surface = tester.widget<AlertSeveritySurface>(
+        find.ancestor(
+          of: find.text('201-1호 · $patient'),
+          matching: find.byType(AlertSeveritySurface),
+        ),
+      );
+      expect(surface.condition, condition);
+    }
+  });
+
   testWidgets(
     'Dashboard opens alerts and each bed number opens its own statistics',
     (tester) async {
@@ -269,6 +324,7 @@ void main() {
         RhcMonitorApp(createController: () => controller),
       );
       await tester.pumpAndSettle();
+      expect(find.text('201-15호 낙상 의심!'), findsOneWidget);
       await _tap(tester, find.text('알림'));
 
       final panel = find.byKey(const ValueKey('alerts-dialog-panel'));
@@ -282,6 +338,7 @@ void main() {
       expect(heights, orderedEquals([...heights]..sort()));
       expect(find.text('경보 측정 08.11 07:40'), findsOneWidget);
       expect(find.text('심박 위험 55.4 BPM'), findsOneWidget);
+      expect(find.text('낙상 의심'), findsWidgets);
       final complete = find.descendant(
         of: pending,
         matching: find.widgetWithText(FilledButton, '조치완료'),
@@ -296,7 +353,7 @@ void main() {
           find.descendant(of: history, matching: find.text(text));
       expect(tester.getTopLeft(panel).dy, top);
       expect(tester.getBottomRight(panel).dy, lessThan(size.height));
-      for (final text in ['심박 55 BPM', '호흡 27 RPM', '낙상 위험', '낙상 주의']) {
+      for (final text in ['심박 55 BPM', '호흡 27 RPM', '낙상 의심', '낙상 주의']) {
         expect(inHistory(text), findsOneWidget);
       }
       expect(inHistory('낙상 · 1.30'), findsNothing);

@@ -11,6 +11,7 @@ import '../services/hub_access.dart';
 import '../state/dashboard_controller.dart';
 import '../theme/app_theme.dart';
 import 'dashboard_update_dialog.dart';
+import 'engine_update_card.dart';
 import 'firmware_rollout_dialog.dart';
 import 'module_hub_address_dialog.dart';
 import 'module_wifi_dialog.dart';
@@ -153,8 +154,8 @@ enum _Section {
   ),
   update(
     '업데이트',
-    '프로그램 및 펌웨어 업데이트',
-    '대시보드와 레이더 모듈의 업데이트를 관리합니다.',
+    '프로그램, 펌웨어 및 엔진 업데이트',
+    '대시보드, 레이더 모듈 및 엔진의 업데이트를 관리합니다.',
     Icons.system_update_alt_rounded,
   );
 
@@ -622,6 +623,10 @@ class _GlobalSettingsState extends State<_GlobalSettings> {
                 pickFile: widget.pickFirmwareFile,
                 activity: _firmwareActivity,
                 visible: _section == _Section.update,
+                trailing: EngineUpdateCard(
+                  controller: widget.controller,
+                  visible: _section == _Section.update,
+                ),
                 header: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [

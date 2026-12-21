@@ -38,6 +38,8 @@ class DashboardController extends ChangeNotifier {
        _exitApp = exitApp ?? (() => exit(0)),
        _patientRepository = patientRepository ?? PatientRepository(),
        _sourceInjected = vitalDataService != null,
+       // Keep the public constructor parameter name.
+       // ignore: prefer_initializing_formals
        _hubClientFactory = hubClientFactory,
        _vitals = vitalDataService ?? VitalDataService(),
        _assignmentStore = assignmentStore ?? AssignmentStore();
@@ -238,6 +240,16 @@ class DashboardController extends ChangeNotifier {
   /// Last hospital-wide firmware update (null when none since the hub
   /// started).
   Future<FirmwareRollout?> firmwareRolloutStatus() => _liveHub.rolloutStatus();
+
+  Future<EngineInfo?> engineStatus() => _liveHub.engineStatus();
+
+  Future<EngineInfo> setEngineAuto(bool auto) => _liveHub.setEngineAuto(auto);
+
+  Future<void> checkEngine() => _liveHub.checkEngine();
+
+  Future<void> applyEngine(String version) => _liveHub.applyEngine(version);
+
+  Future<void> rollbackEngine() => _liveHub.rollbackEngine();
 
   /// Update every module the hub knows with the firmware file at [path] on
   /// this PC, one after another; the hub stops at the first failure or

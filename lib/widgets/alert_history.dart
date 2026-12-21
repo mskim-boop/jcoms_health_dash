@@ -1,3 +1,5 @@
+// Keep the same Material components as the dashboard.
+// ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 
@@ -240,7 +242,10 @@ class _AlertHistoryState extends State<AlertHistory> {
             alternate: index.isOdd,
             condition: _journalCondition(entry),
             patient: '${entry['bed']}호 · ${entry['patient']}',
-            reason: entry['reason']?.toString() ?? '',
+            reason: (entry['reason']?.toString() ?? '').replaceAll(
+              '낙상 위험',
+              '낙상 의심',
+            ),
             time: alertLocalTime(entry['time']),
             action: entry['action']?.toString() ?? '—',
           );
@@ -261,10 +266,12 @@ class _AlertHistoryState extends State<AlertHistory> {
 String _measurementText(AlertEvent alert) => switch (alert.metric) {
   AlertMetric.heart => '심박 ${alert.value.toStringAsFixed(0)} BPM',
   AlertMetric.respiration => '호흡 ${alert.value.toStringAsFixed(0)} RPM',
-  AlertMetric.fall => '낙상 ${alert.level.alertText}',
+  AlertMetric.fall => '낙상 ${alert.level.fallAlertText}',
 };
 
-final _recordedSeverity = RegExp(r'^(?:낙상|심박|호흡) (위험|주의)(?: |$)');
+final _recordedSeverity = RegExp(
+  r'^(?:낙상 (위험|의심|주의)|(?:심박|호흡) (위험|주의))(?: |$)',
+);
 
 BedCondition? _journalCondition(Map<String, dynamic> entry) {
   // Transition entries have the original signal. Older entries and manual
@@ -277,10 +284,13 @@ BedCondition? _journalCondition(Map<String, dynamic> entry) {
 
   final recordedLevels = [
     for (final reason in (entry['reason']?.toString() ?? '').split(' · '))
-      _recordedSeverity.firstMatch(reason)?[1],
+      _recordedSeverity.firstMatch(reason),
   ];
-  if (recordedLevels.contains('위험')) return BedCondition.danger;
-  if (recordedLevels.contains('주의')) return BedCondition.caution;
+  final labels = recordedLevels.map((match) => match?[1] ?? match?[2]);
+  if (labels.contains('위험') || labels.contains('의심')) {
+    return BedCondition.danger;
+  }
+  if (labels.contains('주의')) return BedCondition.caution;
   return null;
 }
 
