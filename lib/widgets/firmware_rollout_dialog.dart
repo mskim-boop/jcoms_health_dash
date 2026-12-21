@@ -51,6 +51,7 @@ class FirmwareRolloutPanel extends StatefulWidget {
     required this.activity,
     required this.visible,
     required this.header,
+    this.trailing,
     this.pickFile,
   });
 
@@ -58,6 +59,7 @@ class FirmwareRolloutPanel extends StatefulWidget {
   final ValueNotifier<FirmwareActivity> activity;
   final bool visible;
   final Widget header;
+  final Widget? trailing;
   final FirmwareFilePicker? pickFile;
 
   @override
@@ -327,6 +329,16 @@ class _FirmwareRolloutPanelState extends State<FirmwareRolloutPanel> {
                         : _ModuleRow(module: modules[index - sections.length]),
                   ),
                 ),
+                if (widget.trailing case final trailing?)
+                  SliverPadding(
+                    padding: const EdgeInsets.fromLTRB(
+                      AppSpace.x24,
+                      0,
+                      AppSpace.x24,
+                      AppSpace.x20,
+                    ),
+                    sliver: SliverToBoxAdapter(child: trailing),
+                  ),
               ],
             ),
           ),

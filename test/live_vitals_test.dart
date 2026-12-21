@@ -61,7 +61,7 @@ void main() {
       expect(bed.status, BedCondition.danger);
       expect(bed.fall, VitalLevel.red);
       expect(bed.heart, VitalLevel.gray);
-      expect(bed.reasons, contains('낙상 위험'));
+      expect(bed.reasons, contains('낙상 의심'));
     });
 
     test('empty room is absent', () {

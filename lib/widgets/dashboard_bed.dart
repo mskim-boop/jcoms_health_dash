@@ -1,3 +1,5 @@
+// Keep the same Material components as the dashboard.
+// ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 
 import '../logic/vital_status.dart';
@@ -86,7 +88,7 @@ class DashboardBed {
   Iterable<String> get reasons sync* {
     if (!needsAttention) return;
     if (fall.alertText.isNotEmpty) {
-      yield '낙상 ${fall.alertText}';
+      yield '낙상 ${fall.fallAlertText}';
     }
     if (heart.alertText.isNotEmpty) {
       yield '심박 ${heart.alertText} ${formatBedReading(row!.heart)} BPM';
@@ -109,6 +111,8 @@ class DashboardBed {
 }
 
 extension DashboardAlertText on VitalLevel {
+  String get fallAlertText => this == VitalLevel.red ? '의심' : alertText;
+
   String get alertText => switch (this) {
     VitalLevel.red => '위험',
     VitalLevel.orange => '주의',

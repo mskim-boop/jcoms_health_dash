@@ -1,5 +1,7 @@
 import 'dart:async';
 
+// Keep the same Material components as the dashboard.
+// ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
@@ -492,14 +494,19 @@ class _HeaderAlert extends StatelessWidget {
     final level = condition == BedCondition.danger
         ? VitalLevel.red
         : VitalLevel.orange;
+    final fallSuspected = reading.fall == VitalLevel.red;
     final metrics = [
-      if (reading.fall == level) '낙상',
+      if (reading.fall == level && !fallSuspected) '낙상',
       if (reading.heart == level) '심박',
       if (reading.breath == level) '호흡',
     ];
-    final message = metrics.isEmpty
+    final reasons = [
+      if (fallSuspected) '낙상 의심',
+      if (metrics.isNotEmpty) '${metrics.join("·")} ${condition.label}',
+    ];
+    final message = reasons.isEmpty
         ? '${reading.bed.label}호 재확인!'
-        : '${reading.bed.label}호 ${metrics.join("·")} ${condition.label}!';
+        : '${reading.bed.label}호 ${reasons.join("·")}!';
     return Semantics(
       liveRegion: true,
       child: Material(
@@ -707,7 +714,7 @@ class _BedCard extends StatelessWidget {
       ),
     );
     final (fall, fallColor, fallBackground) = switch (data.fall) {
-      VitalLevel.red => ('낙상 위험', AppColors.statusRed, _dangerTile),
+      VitalLevel.red => ('낙상 의심', AppColors.statusRed, _dangerTile),
       VitalLevel.orange => ('낙상 주의', AppColors.statusOrange, _cautionTile),
       VitalLevel.green => ('낙상 없음', _cardMuted, Colors.transparent),
       _ => ('낙상 미측정', _cardMuted, Colors.transparent),

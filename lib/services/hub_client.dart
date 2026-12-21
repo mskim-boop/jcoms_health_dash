@@ -443,6 +443,102 @@ const learnGeometryKeys = [
   'bed_height',
 ];
 
+class EnginePackage {
+  const EnginePackage({
+    required this.version,
+    required this.note,
+    this.published,
+  });
+
+  final String version;
+  final String note;
+  final String? published;
+
+  factory EnginePackage.fromJson(Map<String, dynamic> data) => EnginePackage(
+    version: data['version'] as String,
+    note: data['note'] as String? ?? '',
+    published: data['published'] as String?,
+  );
+}
+
+class EngineHistoryEntry {
+  const EngineHistoryEntry({
+    required this.at,
+    required this.from,
+    this.hasFrom = true,
+    required this.to,
+    required this.result,
+  });
+
+  final String at;
+  final String? from;
+  final bool hasFrom;
+  final String? to;
+  final String result;
+
+  factory EngineHistoryEntry.fromJson(Map<String, dynamic> data) =>
+      EngineHistoryEntry(
+        at: data['at'] as String,
+        from: data['from'] as String?,
+        hasFrom: data.containsKey('from'),
+        to: data['to'] as String?,
+        result: data['result'] as String,
+      );
+}
+
+class EngineInfo {
+  const EngineInfo({
+    this.active,
+    required this.auto,
+    this.failed = const [],
+    this.lastCheck,
+    this.lastError,
+    required this.state,
+    this.detail = '',
+    this.packages = const [],
+    this.history = const [],
+  });
+
+  final String? active;
+  final bool auto;
+  final List<String> failed;
+  final String? lastCheck;
+  final String? lastError;
+  final String state;
+  final String detail;
+  final List<EnginePackage> packages;
+  final List<EngineHistoryEntry> history;
+
+  bool get polling => const ['checking', 'testing', 'watching'].contains(state);
+
+  factory EngineInfo.fromJson(Map<String, dynamic> data) {
+    final status = data['status'] as Map<String, dynamic>;
+    return EngineInfo(
+      active: data['active'] as String?,
+      auto: data['auto'] as bool,
+      failed: List<String>.from(data['failed'] as List),
+      lastCheck: data['lastCheck'] as String?,
+      lastError: data['lastError'] as String?,
+      state: status['state'] as String,
+      detail: status['detail'] as String? ?? '',
+      packages: [
+        for (final package in data['packages'] as List)
+          EnginePackage.fromJson(package as Map<String, dynamic>),
+      ],
+      history: [
+        for (final entry in data['history'] as List)
+          EngineHistoryEntry.fromJson(entry as Map<String, dynamic>),
+      ],
+    );
+  }
+}
+
+class _HubRequestError extends StateError {
+  _HubRequestError(this.statusCode, super.message);
+
+  final int statusCode;
+}
+
 class HubClient {
   HubClient(this.baseUrl, {HttpClient? client, String? accessCode})
     : _access = HubAccess.parse(accessCode),
@@ -470,9 +566,19 @@ class HubClient {
           '이 모듈은 이미 빈방 학습 또는 펌웨어 업데이트 중입니다.',
       'empty-room learning of this module is running': '이 모듈은 빈방 학습 중입니다.',
       'an update of this module is already running': '이 모듈은 펌웨어 업데이트 중입니다.',
+      'an engine change is already running': '레이더 엔진 변경이 이미 진행 중입니다.',
+      "the kit's engine is running; there is nothing to go back to":
+          '기본 엔진을 사용 중입니다. 되돌릴 이전 엔진이 없습니다.',
+      'auto must be true or false': '자동 적용 설정이 올바르지 않습니다.',
     };
     for (final entry in known.entries) {
       if (message.startsWith(entry.key)) return entry.value;
+    }
+    final missingEngine = RegExp(
+      r'^engine (.+) is not on this hub$',
+    ).firstMatch(message);
+    if (missingEngine != null) {
+      return '허브에 엔진 ${missingEngine[1]} 파일이 없습니다.';
     }
     const firmware = {
       'a hospital-wide update is already running': '전체 펌웨어 업데이트가 이미 진행 중입니다.',
@@ -557,7 +663,8 @@ class HubClient {
     final decoded = text.isEmpty ? null : jsonDecode(text);
     if (response.statusCode != 200) {
       final message = '${decoded is Map ? decoded['error'] : text}';
-      throw StateError(
+      throw _HubRequestError(
+        response.statusCode,
         explainHubError(message) ??
             '허브 요청 실패 (${response.statusCode}): $message',
       );
@@ -633,6 +740,31 @@ class HubClient {
       rethrow;
     }
   }
+
+  /// Returns null only for a hub that does not implement engine updates.
+  Future<EngineInfo?> engineStatus() async {
+    try {
+      return EngineInfo.fromJson(
+        await _call('GET', '/api/engine') as Map<String, dynamic>,
+      );
+    } on _HubRequestError catch (error) {
+      if (error.statusCode == 404) return null;
+      rethrow;
+    }
+  }
+
+  Future<EngineInfo> setEngineAuto(bool auto) async => EngineInfo.fromJson(
+    await _call('POST', '/api/engine/settings', {'auto': auto})
+        as Map<String, dynamic>,
+  );
+
+  Future<void> checkEngine() async => _call('POST', '/api/engine/check', {});
+
+  Future<void> applyEngine(String version) async =>
+      _call('POST', '/api/engine/apply', {'version': version});
+
+  Future<void> rollbackEngine() async =>
+      _call('POST', '/api/engine/rollback', {});
 
   /// Send a firmware image to the hub, which keeps it on its own PC; the
   /// answer's path is what [startRollout] takes. Works for a dashboard on
