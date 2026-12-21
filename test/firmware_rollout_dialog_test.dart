@@ -10,6 +10,8 @@ import 'package:rhc_monitor/widgets/firmware_rollout_dialog.dart';
 import 'package:rhc_monitor/widgets/global_settings_dialog.dart';
 
 const _entry = ValueKey('settings-menu-update');
+const _firmwareTab = ValueKey('settings-update-overview-firmware');
+const _dashboardTab = ValueKey('settings-update-overview-dashboard');
 const _runningBadge = ValueKey('settings-firmware-running');
 const _path = ValueKey('firmware-path');
 const _browse = ValueKey('firmware-find-file');
@@ -258,14 +260,49 @@ void main() {
     expect(find.byTooltip('펌웨어 업데이트'), findsNothing);
     await _openFirmware(tester);
     expect(find.widgetWithText(TextButton, '업데이트'), findsOneWidget);
-    expect(
-      tester.getTopLeft(find.text('대시보드 프로그램')).dy,
-      lessThan(tester.getTopLeft(find.text('모듈 펌웨어')).dy),
-    );
+    expect(find.byKey(_dashboardTab).hitTestable(), findsOneWidget);
+    expect(find.byKey(_firmwareTab).hitTestable(), findsOneWidget);
+    expect(find.text('대시보드 프로그램'), findsNothing);
     await tester.ensureVisible(find.byKey(_path));
     await tester.pumpAndSettle();
     expect(find.byKey(_path).hitTestable(), findsOneWidget);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('firmware rollout keeps polling while another tab is selected', (
+    tester,
+  ) async {
+    final controller = _RolloutController()..snapshot = _running;
+    await _dashboard(tester, controller, size: const Size(1280, 800));
+    await _tap(tester, find.text('전체 설정'));
+    await _tap(tester, find.byKey(_entry));
+    expect(
+      find.byKey(const ValueKey('firmware-status')).hitTestable(),
+      findsOneWidget,
+    );
+    expect(find.text('진행 중 2/5'), findsOneWidget);
+
+    await _tap(tester, find.byKey(_dashboardTab));
+    expect(
+      find.byKey(const ValueKey('auto-update-switch')).hitTestable(),
+      findsOneWidget,
+    );
+    expect(find.byKey(const ValueKey('firmware-status')), findsNothing);
+    final calls = controller.statusCalls;
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pumpAndSettle();
+    expect(controller.statusCalls, greaterThan(calls));
+    expect(
+      find.byKey(const ValueKey('auto-update-switch')).hitTestable(),
+      findsOneWidget,
+    );
+    controller.snapshot = _stopped;
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pumpAndSettle();
+    expect(find.text('마지막 결과 · 중단'), findsOneWidget);
+    await _tap(tester, find.byKey(_firmwareTab));
+    expect(find.text('업데이트 중단'), findsOneWidget);
+    expect(controller.startedPaths, isEmpty);
   });
 
   testWidgets('the menu tracks a running job across sections without saving', (
@@ -344,6 +381,7 @@ Future<void> _dashboard(
 Future<void> _openFirmware(WidgetTester tester) async {
   await _tap(tester, find.text('전체 설정'));
   await _tap(tester, find.byKey(_entry));
+  await _tap(tester, find.byKey(_firmwareTab));
 }
 
 Future<void> _tap(WidgetTester tester, Finder finder) async {

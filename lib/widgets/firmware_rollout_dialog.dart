@@ -12,7 +12,13 @@ import '../services/hub_client.dart';
 import '../state/dashboard_controller.dart';
 import '../theme/app_theme.dart';
 
-typedef FirmwareActivity = ({bool running, bool busy});
+typedef FirmwareActivity = ({
+  bool running,
+  bool busy,
+  bool checked,
+  bool hasError,
+  FirmwareRollout? rollout,
+});
 
 typedef FirmwareFilePicker = Future<String?> Function();
 
@@ -50,16 +56,12 @@ class FirmwareRolloutPanel extends StatefulWidget {
     required this.controller,
     required this.activity,
     required this.visible,
-    required this.header,
-    this.trailing,
     this.pickFile,
   });
 
   final DashboardController controller;
   final ValueNotifier<FirmwareActivity> activity;
   final bool visible;
-  final Widget header;
-  final Widget? trailing;
   final FirmwareFilePicker? pickFile;
 
   @override
@@ -85,7 +87,13 @@ class _FirmwareRolloutPanelState extends State<FirmwareRolloutPanel> {
   bool get _showStatus => _running || (!_preparing && _rollout != null);
 
   void _publishActivity() {
-    widget.activity.value = (running: _running, busy: _starting || _picking);
+    widget.activity.value = (
+      running: _running,
+      busy: _starting || _picking,
+      checked: _checked || _statusError != null,
+      hasError: _statusError != null,
+      rollout: _rollout,
+    );
   }
 
   @override
@@ -124,7 +132,9 @@ class _FirmwareRolloutPanelState extends State<FirmwareRolloutPanel> {
     _poll?.cancel();
     setState(() => _reading = true);
     try {
-      final rollout = await _controller.firmwareRolloutStatus();
+      final rollout = await Future<FirmwareRollout?>.sync(
+        _controller.firmwareRolloutStatus,
+      );
       if (!mounted) return;
       setState(() {
         _rollout = rollout;
@@ -279,6 +289,10 @@ class _FirmwareRolloutPanelState extends State<FirmwareRolloutPanel> {
     builder: (context, child) {
       final rollout = _rollout;
       final modules = _showStatus ? rollout!.modules : const <RolloutModule>[];
+      final registered =
+          !_showStatus && _controller.isLive && (_checked || !_reading)
+          ? _controller.modules
+          : const <HubModule>[];
       final sections = <Widget>[
         if (_statusError case final error?) ...[
           _notice(
@@ -312,10 +326,6 @@ class _FirmwareRolloutPanelState extends State<FirmwareRolloutPanel> {
             child: CustomScrollView(
               slivers: [
                 SliverPadding(
-                  padding: const EdgeInsets.symmetric(horizontal: AppSpace.x24),
-                  sliver: SliverToBoxAdapter(child: widget.header),
-                ),
-                SliverPadding(
                   padding: const EdgeInsets.fromLTRB(
                     AppSpace.x24,
                     0,
@@ -323,22 +333,16 @@ class _FirmwareRolloutPanelState extends State<FirmwareRolloutPanel> {
                     AppSpace.x16,
                   ),
                   sliver: SliverList.builder(
-                    itemCount: sections.length + modules.length,
-                    itemBuilder: (context, index) => index < sections.length
-                        ? sections[index]
-                        : _ModuleRow(module: modules[index - sections.length]),
+                    itemCount:
+                        sections.length + modules.length + registered.length,
+                    itemBuilder: (context, index) {
+                      if (index < sections.length) return sections[index];
+                      final row = index - sections.length;
+                      if (_showStatus) return _ModuleRow(module: modules[row]);
+                      return _RegisteredModuleRow(module: registered[row]);
+                    },
                   ),
                 ),
-                if (widget.trailing case final trailing?)
-                  SliverPadding(
-                    padding: const EdgeInsets.fromLTRB(
-                      AppSpace.x24,
-                      0,
-                      AppSpace.x24,
-                      AppSpace.x20,
-                    ),
-                    sliver: SliverToBoxAdapter(child: trailing),
-                  ),
               ],
             ),
           ),
@@ -402,12 +406,7 @@ class _FirmwareRolloutPanelState extends State<FirmwareRolloutPanel> {
     return [
       _surface([
         const Text('업데이트 파일', style: _section),
-        const SizedBox(height: 6),
-        const Text(
-          '파일 찾기로 이 PC의 .bin 파일을 선택하거나 경로를 붙여넣으세요.',
-          style: _secondary,
-        ),
-        const SizedBox(height: 12),
+        const SizedBox(height: 8),
         _firmwarePathInput(),
         if (_pickerError case final error?) ...[
           const SizedBox(height: 8),
@@ -421,30 +420,25 @@ class _FirmwareRolloutPanelState extends State<FirmwareRolloutPanel> {
             overflow: TextOverflow.ellipsis,
           ),
         ],
-      ]),
-      const SizedBox(height: 12),
-      _surface([
-        const Text('업데이트 대상', style: _section),
-        const SizedBox(height: 6),
-        Text(
-          '허브 등록 모듈 ${modules.length}개 · 접속 중 $online개 (예상 시도)',
-          style: _label,
-        ),
-        const SizedBox(height: 4),
-        const Text(
-          '연결 안 됨, 무선 업데이트 미지원, 학습·업데이트 중인 모듈은 건너뜁니다.',
-          style: _secondary,
-        ),
-        if (modules.isEmpty) ...[
-          const SizedBox(height: 8),
-          const Text('허브에서 모듈을 불러온 뒤 진행할 수 있습니다.', style: _secondary),
-        ],
-      ]),
-      const SizedBox(height: 12),
+      ], padding: const EdgeInsets.all(12)),
+      const SizedBox(height: 8),
       _notice(
         Icons.info_outline,
         '업데이트 중인 모듈만 약 1분간 측정을 멈춥니다. 실패 또는 되돌림이 발생하면 즉시 중단하고 남은 모듈은 그대로 둡니다.',
       ),
+      const SizedBox(height: 12),
+      const Text('업데이트 대상 모듈', style: _section),
+      Text(
+        '허브 등록 모듈 ${modules.length}개 · 접속 중 $online개 (예상 시도)',
+        style: _label,
+      ),
+      const Text(
+        '연결 안 됨, 무선 업데이트 미지원, 학습·업데이트 중인 모듈은 건너뜁니다.',
+        style: _secondary,
+      ),
+      if (modules.isEmpty)
+        const Text('허브에서 모듈을 불러온 뒤 진행할 수 있습니다.', style: _secondary),
+      const SizedBox(height: 8),
     ];
   }
 
@@ -675,6 +669,37 @@ class _StartConfirmation extends StatelessWidget {
         child: const Text('병원 전체 업데이트 시작'),
       ),
     ],
+  );
+}
+
+class _RegisteredModuleRow extends StatelessWidget {
+  const _RegisteredModuleRow({required this.module});
+
+  final HubModule module;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(bottom: 6),
+    child: _surface([
+      Row(
+        children: [
+          Expanded(
+            child: Wrap(
+              spacing: 10,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Text(module.label ?? '미설치', style: _label),
+                Text(module.serial, style: _secondary),
+              ],
+            ),
+          ),
+          _StateChip(
+            module.online ? '접속 중' : '연결 안 됨',
+            module.online ? _ok : _neutral,
+          ),
+        ],
+      ),
+    ], padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9)),
   );
 }
 

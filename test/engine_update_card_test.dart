@@ -25,6 +25,9 @@ const _apply = ValueKey('engine-apply');
 const _rollback = ValueKey('engine-rollback');
 const _auto = ValueKey('engine-auto');
 const _captureKey = ValueKey('capture');
+const _dashboardTile = ValueKey('settings-update-overview-dashboard');
+const _engineTile = ValueKey('settings-update-overview-engine');
+const _firmwareTile = ValueKey('settings-update-overview-firmware');
 const _newVersion = 'a1b2c3d';
 const _oldVersion = '789abcd';
 const _restartWarning =
@@ -99,10 +102,13 @@ void main() {
         find.textContaining('마지막 확인  2026-12-21 09:30:00'),
         findsOneWidget,
       );
+      expect(find.textContaining('기본 엔진 → $_oldVersion · 적용'), findsNothing);
+      await _tap(tester, find.byKey(const ValueKey('engine-history')));
       expect(find.textContaining('기본 엔진 → $_oldVersion · 적용'), findsOneWidget);
       expect(find.textContaining('obsolete'), findsNothing);
       expect(find.textContaining('— → bad'), findsNWidgets(3));
       expect(find.textContaining('bad4 → $_oldVersion · 되돌림'), findsOneWidget);
+      await _tap(tester, find.byKey(const ValueKey('engine-history')));
       expect(_enabled(tester, _apply), isTrue);
       expect(_enabled(tester, _rollback), isTrue);
 
@@ -140,10 +146,16 @@ void main() {
         isNull,
       );
       final testingReads = hub.reads;
+      await _tap(tester, find.byKey(_dashboardTile));
+      expect(find.byKey(_auto), findsNothing);
+      expect(_tileText(_engineTile, '시험 중'), findsOneWidget);
       hub.snapshot = _snapshot(state: 'watching', active: _newVersion);
       await tester.pump(const Duration(seconds: 3));
       await tester.pumpAndSettle();
       expect(hub.reads, greaterThan(testingReads));
+      expect(_tileText(_engineTile, '적용됨 감시 중'), findsOneWidget);
+      expect(find.byKey(const ValueKey('auto-update-switch')), findsOneWidget);
+      await _tap(tester, find.byKey(_engineTile));
       expect(find.text('상태  적용됨 · 10분간 이상 감시'), findsOneWidget);
       expect(find.textContaining('최신 엔진 사용 중'), findsOneWidget);
       expect(_enabled(tester, _apply), isFalse);
@@ -171,6 +183,7 @@ void main() {
       );
     await _open(tester, hub);
     expect(find.text('상태  실패'), findsOneWidget);
+    expect(_tileText(_engineTile, '실패'), findsOneWidget);
     expect(find.text('녹화 데이터 시험 실패'), findsOneWidget);
     expect(find.text('마지막 오류  엔진 자체 시험 오류'), findsOneWidget);
     expect(find.text('자체 시험 실패로 자동 적용하지 않음'), findsOneWidget);
@@ -206,34 +219,192 @@ void main() {
     },
   );
 
+  testWidgets('overview tiles select only one update panel', (tester) async {
+    final hub = _FakeHub()..release = _dashboardRelease;
+    await _dashboard(tester, hub, size: const Size(1280, 800));
+    await _openUpdatePage(tester);
+    expect(
+      find.byWidgetPredicate((widget) => widget is SegmentedButton),
+      findsNothing,
+    );
+    expect(_tileText(_dashboardTile, '새 버전 있음'), findsOneWidget);
+    expect(_tileText(_engineTile, '새 엔진 있음'), findsOneWidget);
+    expect(_tileText(_firmwareTile, '대기'), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('settings-app-update')).hitTestable(),
+      findsOneWidget,
+    );
+    expect(find.byType(EngineUpdateCard), findsNothing);
+    expect(find.byType(FirmwareRolloutPanel), findsNothing);
+
+    await _tap(tester, find.byKey(_engineTile));
+    expect(find.byKey(_apply).hitTestable(), findsOneWidget);
+    expect(find.byKey(const ValueKey('settings-app-update')), findsNothing);
+    await _tap(tester, find.byKey(_firmwareTile));
+    expect(
+      find.byKey(const ValueKey('firmware-path')).hitTestable(),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey('firmware-review')).hitTestable(),
+      findsOneWidget,
+    );
+    expect(find.text('업데이트 대상 모듈').hitTestable(), findsOneWidget);
+    expect(find.byType(EngineUpdateCard), findsNothing);
+    await _tap(tester, find.byKey(_dashboardTile));
+    expect(
+      find.byKey(const ValueKey('settings-app-update')).hitTestable(),
+      findsOneWidget,
+    );
+    expect(find.text('업데이트는 [설정 저장]과 별개입니다.'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await _close(tester);
+  });
+
+  testWidgets('overview tiles are keyboard-accessible selection buttons', (
+    tester,
+  ) async {
+    final semantics = tester.ensureSemantics();
+    await _dashboard(tester, _FakeHub()..release = _dashboardRelease);
+    await _openUpdatePage(tester);
+
+    void expectTile(Key key, {required bool selected, bool? focused}) {
+      expect(
+        tester.getSemantics(find.byKey(key)),
+        isSemantics(
+          isButton: true,
+          isFocusable: true,
+          isSelected: selected,
+          isFocused: focused,
+          hasTapAction: true,
+          isInMutuallyExclusiveGroup: true,
+        ),
+      );
+    }
+
+    await _tap(tester, find.byKey(_dashboardTile));
+    expectTile(_dashboardTile, selected: true, focused: true);
+    expectTile(_engineTile, selected: false);
+    expectTile(_firmwareTile, selected: false);
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pumpAndSettle();
+    expectTile(_engineTile, selected: false, focused: true);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expectTile(_dashboardTile, selected: false);
+    expectTile(_engineTile, selected: true, focused: true);
+    expect(find.byKey(_apply).hitTestable(), findsOneWidget);
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pumpAndSettle();
+    expectTile(_firmwareTile, selected: false, focused: true);
+    await tester.sendKeyEvent(LogicalKeyboardKey.space);
+    await tester.pumpAndSettle();
+    expectTile(_engineTile, selected: false);
+    expectTile(_firmwareTile, selected: true, focused: true);
+    expect(
+      find.byKey(const ValueKey('firmware-path')).hitTestable(),
+      findsOneWidget,
+    );
+    await _close(tester);
+    semantics.dispose();
+  });
+
+  testWidgets(
+    'default tab follows rollout, engine activity and release priority',
+    (tester) async {
+      final hub = _FakeHub()..release = _dashboardRelease;
+      await _dashboard(tester, hub);
+
+      Future<void> expectDefault(Key key) async {
+        await _openUpdatePage(tester);
+        expect(find.byKey(key).hitTestable(), findsOneWidget);
+        await _tap(tester, find.byTooltip('전체 설정 닫기'));
+      }
+
+      hub.rollout = _runningRollout;
+      hub.snapshot = _snapshot(state: 'testing');
+      await expectDefault(const ValueKey('firmware-status'));
+      hub.rollout = null;
+      await expectDefault(_auto);
+      hub.snapshot = _snapshot(state: 'watching', active: _newVersion);
+      await expectDefault(_auto);
+      hub.snapshot = _snapshot();
+      await expectDefault(const ValueKey('settings-app-update'));
+      await _close(tester);
+
+      final noDashboardRelease = _FakeHub();
+      await _dashboard(tester, noDashboardRelease);
+      await expectDefault(_auto);
+      noDashboardRelease.snapshot = _snapshot(active: _newVersion);
+      await expectDefault(const ValueKey('auto-update-switch'));
+      await _openUpdatePage(tester);
+      expect(_tileText(_dashboardTile, '최신'), findsOneWidget);
+      expect(_tileText(_engineTile, '최신'), findsOneWidget);
+      await _close(tester);
+    },
+  );
+
   for (final size in [const Size(1280, 800), const Size(1920, 1040)]) {
-    testWidgets('update card fits $size in idle and watching states', (
+    testWidgets('update tabs fit $size in normal and rollout states', (
       tester,
     ) async {
-      final hub = _FakeHub();
+      final hub = _FakeHub()..release = _dashboardRelease;
       await _dashboard(tester, hub, size: size);
-      expect(find.text('낙상 의심'), findsWidgets);
-      if (size.width == 1280) await _capture(tester, 'bed-fall-suspected');
-      await _openSettings(tester);
-      await _capture(
-        tester,
-        'engine-card-idle-${size.width.toInt()}x${size.height.toInt()}',
+      final dimensions = '${size.width.toInt()}x${size.height.toInt()}';
+      Future<void> capture(String name) async {
+        for (final tile in [_dashboardTile, _engineTile, _firmwareTile]) {
+          expect(find.byKey(tile).hitTestable(), findsOneWidget);
+        }
+        await _capture(tester, 'update-tabs-$name-$dimensions');
+      }
+
+      await _openUpdatePage(tester);
+      expect(
+        find.byKey(const ValueKey('settings-app-update')).hitTestable(),
+        findsOneWidget,
       );
-      await _tap(tester, find.byKey(_apply));
-      await _tap(tester, find.widgetWithText(FilledButton, '엔진 적용').last);
-      hub.snapshot = _snapshot(active: _newVersion, state: 'watching');
-      await tester.pump(const Duration(seconds: 3));
-      await tester.pumpAndSettle();
-      expect(find.text('상태  적용됨 · 10분간 이상 감시'), findsOneWidget);
-      await _capture(
-        tester,
-        'engine-card-watching-${size.width.toInt()}x${size.height.toInt()}',
+      expect(
+        find.byKey(const ValueKey('auto-update-switch')).hitTestable(),
+        findsOneWidget,
       );
+      await capture('dashboard');
+      await _tap(tester, find.byKey(_engineTile));
+      for (final key in [
+        _check,
+        _apply,
+        _rollback,
+        _auto,
+        const ValueKey('engine-history'),
+      ]) {
+        expect(find.byKey(key).hitTestable(), findsOneWidget);
+      }
+      await capture('engine');
+      await _tap(tester, find.byKey(_firmwareTile));
+      expect(
+        find.byKey(const ValueKey('firmware-path')).hitTestable(),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('firmware-review')).hitTestable(),
+        findsOneWidget,
+      );
+      expect(find.text('업데이트 대상 모듈').hitTestable(), findsOneWidget);
+      await capture('firmware-idle');
+      await _tap(tester, find.byTooltip('전체 설정 닫기'));
+      hub.rollout = _runningRollout;
+      await _openUpdatePage(tester);
+      expect(find.text('업데이트 진행 중').hitTestable(), findsOneWidget);
+      await capture('firmware-running');
       expect(tester.takeException(), isNull);
       await _close(tester);
     });
   }
 }
+
+Finder _tileText(Key tile, String text) =>
+    find.descendant(of: find.byKey(tile), matching: find.text(text));
 
 bool _enabled(WidgetTester tester, Key key) {
   final button = tester.widget(find.byKey(key));
@@ -259,6 +430,7 @@ Future<void> _dashboard(
     assignmentStore: _Store(),
     hubClientFactory: (_) => hub,
     clock: () => DateTime(2026, 12, 21, 9, 30),
+    updater: _Updater(),
   );
   await tester.pumpWidget(
     RepaintBoundary(
@@ -267,22 +439,18 @@ Future<void> _dashboard(
     ),
   );
   await tester.pumpAndSettle();
+  await tester.pump(const Duration(seconds: 2));
+  await tester.pumpAndSettle();
+}
+
+Future<void> _openUpdatePage(WidgetTester tester) async {
+  await _tap(tester, find.text('전체 설정'));
+  await _tap(tester, find.byKey(const ValueKey('settings-menu-update')));
 }
 
 Future<void> _openSettings(WidgetTester tester) async {
-  await _tap(tester, find.text('전체 설정'));
-  await _tap(tester, find.byKey(const ValueKey('settings-menu-update')));
-  await tester.scrollUntilVisible(
-    find.byType(EngineUpdateCard),
-    220,
-    scrollable: find
-        .descendant(
-          of: find.byType(FirmwareRolloutPanel),
-          matching: find.byType(Scrollable),
-        )
-        .first,
-  );
-  await tester.pumpAndSettle();
+  await _openUpdatePage(tester);
+  await _tap(tester, find.byKey(_engineTile));
 }
 
 Future<void> _open(WidgetTester tester, _FakeHub hub) async {
@@ -371,6 +539,8 @@ class _FakeHub extends HubClient {
   _FakeHub() : super('http://127.0.0.1:1');
 
   Map<String, dynamic>? snapshot = _snapshot();
+  DashboardRelease? release;
+  FirmwareRollout? rollout;
   int reads = 0;
   int checks = 0;
   int rollbacks = 0;
@@ -412,16 +582,64 @@ class _FakeHub extends HubClient {
   }
 
   @override
-  Future<FirmwareRollout?> rolloutStatus() async => null;
+  Future<FirmwareRollout?> rolloutStatus() async => rollout;
 
   @override
-  Future<DashboardRelease?> dashboardRelease() async => null;
+  Future<DashboardRelease?> dashboardRelease() async => release;
 
   @override
   Future<List<HubModule>> modules() async => const [
     HubModule(serial: 'JCC-2026-0001', label: '201-1', online: true),
+    HubModule(serial: 'JCC-2026-0002', label: '201-2', online: true),
+    HubModule(serial: 'JCC-2026-0003', label: '201-3', online: false),
+    HubModule(serial: 'JCC-2026-0004', label: '201-4', online: true),
   ];
 }
+
+const _dashboardRelease = DashboardRelease(
+  version: '2303e07',
+  sha256: 'ab',
+  size: 3,
+  signature: 'test',
+  note: '병상 관제 및 전체 설정 개선',
+);
+
+class _Updater extends AppUpdater {
+  @override
+  String get localVersion => 'ae14c85';
+
+  @override
+  bool offers(DashboardRelease? release) => release != null;
+}
+
+const _runningRollout = FirmwareRollout(
+  state: 'running',
+  file: 'radar-fw-2.7.1.bin',
+  current: 'JCC-2026-0002',
+  modules: [
+    RolloutModule(
+      serial: 'JCC-2026-0001',
+      label: '201-1',
+      state: 'confirmed',
+      fromBuild: '2.6.0',
+      build: '2.7.1',
+    ),
+    RolloutModule(
+      serial: 'JCC-2026-0002',
+      label: '201-2',
+      state: 'updating',
+      sent: 524288,
+      total: 2097152,
+    ),
+    RolloutModule(
+      serial: 'JCC-2026-0003',
+      label: '201-3',
+      state: 'skipped',
+      reason: 'offline',
+    ),
+    RolloutModule(serial: 'JCC-2026-0004', label: '201-4', state: 'pending'),
+  ],
+);
 
 class _Patients extends PatientRepository {
   @override
@@ -465,7 +683,7 @@ class _Vitals extends VitalDataService {
 class _Store extends AssignmentStore {
   @override
   Future<MonitorSettings?> loadSettings() async =>
-      MonitorSettings(hubUrl: 'http://127.0.0.1:1');
+      MonitorSettings(hubUrl: 'http://127.0.0.1:1', autoUpdate: false);
   @override
   Future<Map<String, Bed>> load() async => {};
   @override
