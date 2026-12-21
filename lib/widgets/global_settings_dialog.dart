@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 
 import '../models/monitor_settings.dart';
 import '../services/hub_access.dart';
+import '../services/hub_client.dart';
 import '../state/dashboard_controller.dart';
 import '../theme/app_theme.dart';
 import 'dashboard_update_dialog.dart';
@@ -175,6 +176,18 @@ class _GlobalSettings extends StatefulWidget {
   State<_GlobalSettings> createState() => _GlobalSettingsState();
 }
 
+enum _UpdateTab {
+  dashboard('대시보드', Icons.desktop_windows_outlined),
+  engine('레이더 엔진', Icons.memory_outlined),
+  firmware('모듈 펌웨어', Icons.router_outlined);
+
+  const _UpdateTab(this.label, this.icon);
+  final String label;
+  final IconData icon;
+}
+
+typedef _UpdateSummary = ({String status, String detail, Color ink});
+
 class _GlobalSettingsState extends State<_GlobalSettings> {
   late final _initial = widget.controller.settings;
   _Section _section = _Section.hospital;
@@ -182,7 +195,20 @@ class _GlobalSettingsState extends State<_GlobalSettings> {
   final _firmwareActivity = ValueNotifier<FirmwareActivity>((
     running: false,
     busy: false,
+    checked: false,
+    hasError: false,
+    rollout: null,
   ));
+  final _engineActivity = ValueNotifier<EngineActivity>((
+    info: null,
+    checked: false,
+    hasError: false,
+  ));
+  _UpdateTab _updateTab = _UpdateTab.dashboard;
+  bool _openedUpdates = false;
+  bool _initialTabPending = false;
+  bool _wasFirmwareRunning = false;
+  bool _wasEngineActive = false;
   bool _confirmingClose = false;
   late final _lastValidRanges = [_initial.heart, _initial.breath];
   late final _rangeFields = [
@@ -215,9 +241,59 @@ class _GlobalSettingsState extends State<_GlobalSettings> {
   bool _showCode = false;
   late final _hospital = TextEditingController(text: _initial.hospitalName);
 
+  bool get _engineActive => switch (_engineActivity.value.info?.state) {
+    'testing' || 'watching' => true,
+    _ => false,
+  };
+
+  bool get _newEngine {
+    final info = _engineActivity.value.info;
+    final newest = info?.packages.firstOrNull;
+    return newest != null && newest.version != info?.active;
+  }
+
+  _UpdateTab get _preferredUpdateTab {
+    if (_firmwareActivity.value.running) return _UpdateTab.firmware;
+    if (_engineActive) return _UpdateTab.engine;
+    if (widget.controller.dashboardUpdate != null) return _UpdateTab.dashboard;
+    if (_newEngine) return _UpdateTab.engine;
+    return _UpdateTab.dashboard;
+  }
+
+  bool get _updateStatusReady =>
+      !widget.controller.isLive ||
+      (_firmwareActivity.value.checked && _engineActivity.value.checked);
+
+  @override
+  void initState() {
+    super.initState();
+    _firmwareActivity.addListener(_updateActivityChanged);
+    _engineActivity.addListener(_updateActivityChanged);
+  }
+
+  void _updateActivityChanged() {
+    final firmwareRunning = _firmwareActivity.value.running;
+    final engineActive = _engineActive;
+    setState(() {
+      if (firmwareRunning && !_wasFirmwareRunning) {
+        _updateTab = _UpdateTab.firmware;
+      } else if (engineActive && !_wasEngineActive && !firmwareRunning) {
+        _updateTab = _UpdateTab.engine;
+      } else if (_initialTabPending) {
+        _updateTab = _preferredUpdateTab;
+      }
+      if (_updateStatusReady) _initialTabPending = false;
+      _wasFirmwareRunning = firmwareRunning;
+      _wasEngineActive = engineActive;
+    });
+  }
+
   @override
   void dispose() {
+    _firmwareActivity.removeListener(_updateActivityChanged);
+    _engineActivity.removeListener(_updateActivityChanged);
     _firmwareActivity.dispose();
+    _engineActivity.dispose();
     _hub.dispose();
     _hubCode.dispose();
     _hospital.dispose();
@@ -354,6 +430,19 @@ class _GlobalSettingsState extends State<_GlobalSettings> {
     FocusScope.of(context).unfocus();
     setState(() {
       _section = section;
+      if (section == _Section.update && !_openedUpdates) {
+        _openedUpdates = true;
+        _updateTab = _preferredUpdateTab;
+        _initialTabPending = !_updateStatusReady;
+      }
+    });
+  }
+
+  void _selectUpdateTab(_UpdateTab tab) {
+    FocusScope.of(context).unfocus();
+    setState(() {
+      _initialTabPending = false;
+      _updateTab = tab;
     });
   }
 
@@ -618,33 +707,240 @@ class _GlobalSettingsState extends State<_GlobalSettings> {
             enabled: _section == _Section.update,
             child: ExcludeFocus(
               excluding: _section != _Section.update,
-              child: FirmwareRolloutPanel(
-                controller: widget.controller,
-                pickFile: widget.pickFirmwareFile,
-                activity: _firmwareActivity,
-                visible: _section == _Section.update,
-                trailing: EngineUpdateCard(
-                  controller: widget.controller,
-                  visible: _section == _Section.update,
-                ),
-                header: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    _programCard(),
-                    const SizedBox(height: AppSpace.x16),
-                    const _GroupHeading(
-                      title: '모듈 펌웨어',
-                      description: '등록된 레이더 모듈을 한 대씩 순차 업데이트합니다.',
-                    ),
-                  ],
-                ),
-              ),
+              child: _updateWorkspace(),
             ),
           ),
         ),
       ],
     ),
   );
+
+  // Keep both polling panels mounted across tab and settings-section changes.
+  Widget _updateWorkspace() => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      Padding(
+        padding: const EdgeInsets.fromLTRB(
+          AppSpace.x24,
+          0,
+          AppSpace.x24,
+          AppSpace.x12,
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            ListenableBuilder(
+              listenable: widget.controller,
+              builder: (context, _) => Row(
+                children: [
+                  for (final tab in _UpdateTab.values) ...[
+                    if (tab != _UpdateTab.dashboard)
+                      const SizedBox(width: AppSpace.x8),
+                    Expanded(child: _overviewTile(tab, _updateSummary(tab))),
+                  ],
+                ],
+              ),
+            ),
+            const SizedBox(height: AppSpace.x8),
+            SegmentedButton<_UpdateTab>(
+              key: const ValueKey('settings-update-tabs'),
+              segments: [
+                for (final tab in _UpdateTab.values)
+                  ButtonSegment(
+                    value: tab,
+                    label: Text(
+                      tab.label,
+                      key: ValueKey('settings-update-tab-${tab.name}'),
+                    ),
+                  ),
+              ],
+              selected: {_updateTab},
+              showSelectedIcon: false,
+              style: SegmentedButton.styleFrom(
+                backgroundColor: AppColors.cardBg,
+                selectedBackgroundColor: AppColors.tintSurface,
+                selectedForegroundColor: AppColors.brandInk,
+                side: const BorderSide(color: AppColors.cardBorder),
+                visualDensity: VisualDensity.compact,
+              ),
+              onSelectionChanged: (tabs) => _selectUpdateTab(tabs.single),
+            ),
+          ],
+        ),
+      ),
+      Expanded(
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            _updatePanel(_UpdateTab.dashboard, _page([_programCard()])),
+            _updatePanel(
+              _UpdateTab.engine,
+              _page([
+                EngineUpdateCard(
+                  controller: widget.controller,
+                  visible: _section == _Section.update,
+                  activity: _engineActivity,
+                ),
+              ]),
+            ),
+            _updatePanel(
+              _UpdateTab.firmware,
+              FirmwareRolloutPanel(
+                controller: widget.controller,
+                pickFile: widget.pickFirmwareFile,
+                activity: _firmwareActivity,
+                visible: _section == _Section.update,
+              ),
+            ),
+          ],
+        ),
+      ),
+    ],
+  );
+
+  Widget _updatePanel(_UpdateTab tab, Widget child) => Offstage(
+    key: ValueKey(tab),
+    offstage: _updateTab != tab,
+    child: TickerMode(
+      enabled: _updateTab == tab,
+      child: ExcludeFocus(excluding: _updateTab != tab, child: child),
+    ),
+  );
+
+  _UpdateSummary _updateSummary(_UpdateTab tab) {
+    final controller = widget.controller;
+    switch (tab) {
+      case _UpdateTab.dashboard:
+        final (status, ink) = controller.dashboardUpdate != null
+            ? ('새 버전 있음', AppColors.brandInk)
+            : !controller.isLive || controller.liveError != null
+            ? ('허브 연결 필요', AppColors.statusGray)
+            : ('최신', AppColors.statusGreen);
+        return (
+          status: status,
+          detail: '현재 ${controller.dashboardVersion ?? '알 수 없음'}',
+          ink: ink,
+        );
+      case _UpdateTab.engine:
+        final activity = _engineActivity.value;
+        final info = activity.info;
+        final (status, ink) = switch (info?.state) {
+          'testing' => ('시험 중', AppColors.brandInk),
+          'watching' => ('적용됨 감시 중', AppColors.brandInk),
+          'failed' || 'rolled back' => ('실패', AppColors.statusRed),
+          'checking' => ('확인 중', AppColors.brandInk),
+          _ when activity.hasError => ('확인 실패', AppColors.statusOrange),
+          _ when !controller.isLive => ('허브 연결 필요', AppColors.statusGray),
+          _ when !activity.checked => ('확인 중', AppColors.statusGray),
+          _ when info == null => ('허브 업데이트 필요', AppColors.statusGray),
+          _ when _newEngine => ('새 엔진 있음', AppColors.brandInk),
+          _ => ('최신', AppColors.statusGreen),
+        };
+        return (
+          status: status,
+          detail: info == null ? '실행 버전 확인 필요' : '실행 ${info.active ?? '기본 엔진'}',
+          ink: ink,
+        );
+      case _UpdateTab.firmware:
+        final activity = _firmwareActivity.value;
+        final rollout = activity.rollout;
+        final (status, ink) = switch (rollout?.state) {
+          'running' => (
+            '진행 중 ${_settledModules(rollout!)}/${rollout.modules.length}',
+            AppColors.brandInk,
+          ),
+          'done' => ('마지막 결과 · 완료', AppColors.statusGreen),
+          'stopped' => ('마지막 결과 · 중단', AppColors.statusOrange),
+          'failed' => ('마지막 결과 · 실패', AppColors.statusRed),
+          _ when activity.hasError => ('확인 실패', AppColors.statusOrange),
+          _ when !controller.isLive => ('허브 연결 필요', AppColors.statusGray),
+          _ when !activity.checked => ('확인 중', AppColors.statusGray),
+          _ => ('대기', AppColors.statusGray),
+        };
+        return (
+          status: status,
+          detail: rollout == null
+              ? '등록 모듈 ${controller.modules.length}개'
+              : '완료 ${rollout.count('confirmed')}/${rollout.modules.length}개',
+          ink: ink,
+        );
+    }
+  }
+
+  int _settledModules(FirmwareRollout rollout) =>
+      rollout.count('confirmed') +
+      rollout.count('skipped') +
+      rollout.count('failed') +
+      rollout.count('rolled_back') +
+      rollout.count('not_started');
+
+  Widget _overviewTile(_UpdateTab tab, _UpdateSummary summary) {
+    final selected = _updateTab == tab;
+    final active = switch (tab) {
+      _UpdateTab.dashboard => false,
+      _UpdateTab.engine => _engineActive,
+      _UpdateTab.firmware => _firmwareActivity.value.running,
+    };
+    return Semantics(
+      selected: selected,
+      button: true,
+      child: Material(
+        color: selected ? AppColors.tintSurface : AppColors.cardBg,
+        shape: RoundedRectangleBorder(
+          borderRadius: const BorderRadius.all(AppSpace.r12),
+          side: BorderSide(
+            color: selected || active
+                ? AppColors.brandInk
+                : AppColors.cardBorder,
+            width: selected ? 2 : 1,
+          ),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          key: ValueKey('settings-update-overview-${tab.name}'),
+          onTap: () => _selectUpdateTab(tab),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(
+              horizontal: AppSpace.x12,
+              vertical: AppSpace.x8,
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Icon(tab.icon, size: 19, color: AppColors.brandInk),
+                    const SizedBox(width: AppSpace.x8),
+                    Expanded(
+                      child: Text(
+                        tab.label,
+                        style: AppType.meta.copyWith(
+                          fontWeight: FontWeight.w700,
+                        ),
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ],
+                ),
+                Text(
+                  summary.detail,
+                  style: _quiet,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                Text(
+                  summary.status,
+                  style: AppType.caption.copyWith(color: summary.ink),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 
   Widget _sectionContent() => switch (_section) {
     _Section.hospital => _page([
@@ -699,15 +995,20 @@ class _GlobalSettingsState extends State<_GlobalSettings> {
         ),
         const SizedBox(width: AppSpace.x8),
         Expanded(
-          child: Text(
-            dirtyCount == 0
-                ? _section == _Section.update
-                      ? '펌웨어 업데이트는 [설정 저장]과 별개입니다.'
-                      : '설정값은 [설정 저장]을 눌러 적용합니다.'
-                : '$dirtyCount개 메뉴에 저장하지 않은 변경사항이 있습니다.',
-            style: _quiet.copyWith(
-              color: dirtyCount == 0 ? null : AppColors.statusOrange,
-            ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (_section == _Section.update)
+                const Text('업데이트는 [설정 저장]과 별개입니다.', style: _quiet)
+              else if (dirtyCount == 0)
+                const Text('설정값은 [설정 저장]을 눌러 적용합니다.', style: _quiet),
+              if (dirtyCount != 0)
+                Text(
+                  '$dirtyCount개 메뉴에 저장하지 않은 변경사항이 있습니다.',
+                  style: _quiet.copyWith(color: AppColors.statusOrange),
+                ),
+            ],
           ),
         ),
         TextButton(onPressed: locked ? null : _close, child: const Text('취소')),
@@ -944,26 +1245,12 @@ class _GlobalSettingsState extends State<_GlobalSettings> {
     builder: (context, _) {
       final controller = widget.controller;
       final release = controller.dashboardUpdate;
-      final liveError = controller.liveError;
-      final (label, ink, surface) = release != null
-          ? ('새 버전 있음', AppColors.brandInk, AppColors.tintSurface)
-          : !controller.isLive || liveError != null
-          ? ('허브 연결 필요', AppColors.statusGray, AppColors.awaySurface)
-          : ('설치 가능한 새 버전 없음', AppColors.statusGray, AppColors.awaySurface);
       return _Panel(
         padding: const EdgeInsets.all(AppSpace.x12),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Wrap(
-              spacing: AppSpace.x12,
-              runSpacing: AppSpace.x4,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                const Text('대시보드 프로그램', style: AppType.strong),
-                _SettingsBadge(label: label, ink: ink, surface: surface),
-              ],
-            ),
+            const Text('대시보드 프로그램', style: AppType.strong),
             const SizedBox(height: AppSpace.x8),
             Row(
               children: [
@@ -1010,8 +1297,7 @@ class _GlobalSettingsState extends State<_GlobalSettings> {
               dense: true,
               title: const Text('새 버전 자동 설치', style: AppType.strong),
               subtitle: const Text(
-                '처리할 알림이 없을 때 1분 안내 후 설치하고 다시 켭니다. '
-                '끄면 [새 버전 업데이트] 버튼으로만 설치합니다.',
+                '처리할 알림이 없을 때 1분 안내 후 설치하고 다시 켭니다.',
                 style: _quiet,
               ),
               value: _autoUpdate,

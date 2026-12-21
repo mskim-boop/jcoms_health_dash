@@ -18,15 +18,19 @@ const _restartWarning =
     '모든 모듈의 레이더 엔진을 다시 시작합니다. '
     '낙상 상태는 유지되고, 심박·호흡은 약 20초 동안 비어 보일 수 있습니다.';
 
+typedef EngineActivity = ({EngineInfo? info, bool checked, bool hasError});
+
 class EngineUpdateCard extends StatefulWidget {
   const EngineUpdateCard({
     super.key,
     required this.controller,
     required this.visible,
+    required this.activity,
   });
 
   final DashboardController controller;
   final bool visible;
+  final ValueNotifier<EngineActivity> activity;
 
   @override
   State<EngineUpdateCard> createState() => _EngineUpdateCardState();
@@ -48,16 +52,29 @@ class _EngineUpdateCardState extends State<EngineUpdateCard> {
   bool get _canChange =>
       !_busy && _readError == null && _info?.state != 'testing';
 
+  void _publishActivity() {
+    widget.activity.value = (
+      info: _info,
+      checked: _checked || _readError != null,
+      hasError: _readError != null,
+    );
+  }
+
   @override
   void initState() {
     super.initState();
-    if (widget.visible) unawaited(_refresh());
+    if (_controller.isLive) unawaited(_refresh());
   }
 
   @override
   void didUpdateWidget(covariant EngineUpdateCard oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.visible && !oldWidget.visible) unawaited(_refresh());
+    if (widget.visible &&
+        !oldWidget.visible &&
+        !(_info?.polling ?? false) &&
+        _followUpPolls == 0) {
+      unawaited(_refresh());
+    }
   }
 
   @override
@@ -82,7 +99,7 @@ class _EngineUpdateCardState extends State<EngineUpdateCard> {
     _poll?.cancel();
     setState(() => _reading = true);
     try {
-      final info = await _controller.engineStatus();
+      final info = await Future<EngineInfo?>.sync(_controller.engineStatus);
       if (!mounted) return;
       setState(() {
         _info = info;
@@ -100,6 +117,7 @@ class _EngineUpdateCardState extends State<EngineUpdateCard> {
     } finally {
       if (mounted) {
         setState(() => _reading = false);
+        _publishActivity();
         _schedulePoll();
       }
     }
@@ -139,7 +157,10 @@ class _EngineUpdateCardState extends State<EngineUpdateCard> {
 
   Future<void> _setAuto(bool auto) => _run(() async {
     final info = await _controller.setEngineAuto(auto);
-    if (mounted) setState(() => _info = info);
+    if (mounted) {
+      setState(() => _info = info);
+      _publishActivity();
+    }
   }, reload: false);
 
   Future<void> _confirm(
@@ -278,6 +299,7 @@ class _EngineUpdateCardState extends State<EngineUpdateCard> {
     final hasNew = newest != null && newest.version != info.active;
     final failed = newest != null && info.failed.contains(newest.version);
     final badStatus = info.state == 'failed' || info.state == 'rolled back';
+    final history = info.history.reversed.take(5).toList();
     return [
       Row(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -335,23 +357,23 @@ class _EngineUpdateCardState extends State<EngineUpdateCard> {
           style: const TextStyle(color: AppColors.statusRed, fontSize: 14),
         ),
       const Divider(height: AppSpace.x12),
-      SwitchListTile(
-        key: const ValueKey('engine-auto'),
-        contentPadding: EdgeInsets.zero,
-        dense: true,
-        title: const Text('새 엔진 자동 적용', style: AppType.strong),
-        subtitle: const Text(
-          '켜면 새 엔진을 받는 즉시 자체 시험 후 적용합니다. 끄면 [엔진 적용] 버튼으로만 적용합니다.',
-          style: _quiet,
-        ),
-        value: info.auto,
-        onChanged: _canChange ? _setAuto : null,
-      ),
-      const SizedBox(height: AppSpace.x8),
       Wrap(
         spacing: AppSpace.x8,
         runSpacing: AppSpace.x8,
+        crossAxisAlignment: WrapCrossAlignment.center,
         children: [
+          SizedBox(
+            width: 220,
+            child: SwitchListTile(
+              key: const ValueKey('engine-auto'),
+              contentPadding: EdgeInsets.zero,
+              dense: true,
+              title: const Text('새 엔진 자동 적용', style: AppType.meta),
+              subtitle: const Text('자체 시험 후 자동 적용', style: _quiet),
+              value: info.auto,
+              onChanged: _canChange ? _setAuto : null,
+            ),
+          ),
           OutlinedButton.icon(
             key: const ValueKey('engine-check'),
             onPressed: _busy || info.state == 'testing'
@@ -386,16 +408,23 @@ class _EngineUpdateCardState extends State<EngineUpdateCard> {
           ),
         ],
       ),
-      const SizedBox(height: AppSpace.x8),
-      const Text('레이더 엔진 업데이트는 [설정 저장]과 별개입니다.', style: _quiet),
-      const Divider(height: AppSpace.x16),
-      const Text('최근 기록', style: AppType.meta),
-      if (info.history.isEmpty) const Text('최근 적용 기록이 없습니다.', style: _quiet),
-      for (final entry in info.history.reversed.take(5))
-        Text(
-          '${entry.at}  ${entry.hasFrom ? entry.from ?? '기본 엔진' : '—'} → ${entry.to ?? '기본 엔진'} · ${_result(entry.result)}',
-          style: _quiet,
-        ),
+      const Divider(height: AppSpace.x12),
+      ExpansionTile(
+        key: const ValueKey('engine-history'),
+        tilePadding: EdgeInsets.zero,
+        childrenPadding: const EdgeInsets.only(bottom: AppSpace.x8),
+        expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
+        visualDensity: VisualDensity.compact,
+        title: Text('최근 기록 (${history.length})', style: AppType.meta),
+        children: [
+          if (history.isEmpty) const Text('최근 적용 기록이 없습니다.', style: _quiet),
+          for (final entry in history)
+            Text(
+              '${entry.at}  ${entry.hasFrom ? entry.from ?? '기본 엔진' : '—'} → ${entry.to ?? '기본 엔진'} · ${_result(entry.result)}',
+              style: _quiet,
+            ),
+        ],
+      ),
     ];
   }
 
