@@ -28,9 +28,6 @@ const _captureKey = ValueKey('capture');
 const _dashboardTile = ValueKey('settings-update-overview-dashboard');
 const _engineTile = ValueKey('settings-update-overview-engine');
 const _firmwareTile = ValueKey('settings-update-overview-firmware');
-const _dashboardTab = ValueKey('settings-update-tab-dashboard');
-const _engineTab = ValueKey('settings-update-tab-engine');
-const _firmwareTab = ValueKey('settings-update-tab-firmware');
 const _newVersion = 'a1b2c3d';
 const _oldVersion = '789abcd';
 const _restartWarning =
@@ -149,7 +146,7 @@ void main() {
         isNull,
       );
       final testingReads = hub.reads;
-      await _tap(tester, find.byKey(_dashboardTab));
+      await _tap(tester, find.byKey(_dashboardTile));
       expect(find.byKey(_auto), findsNothing);
       expect(_tileText(_engineTile, '시험 중'), findsOneWidget);
       hub.snapshot = _snapshot(state: 'watching', active: _newVersion);
@@ -222,12 +219,14 @@ void main() {
     },
   );
 
-  testWidgets('overview and segmented tabs select only one update panel', (
-    tester,
-  ) async {
+  testWidgets('overview tiles select only one update panel', (tester) async {
     final hub = _FakeHub()..release = _dashboardRelease;
     await _dashboard(tester, hub, size: const Size(1280, 800));
     await _openUpdatePage(tester);
+    expect(
+      find.byWidgetPredicate((widget) => widget is SegmentedButton),
+      findsNothing,
+    );
     expect(_tileText(_dashboardTile, '새 버전 있음'), findsOneWidget);
     expect(_tileText(_engineTile, '새 엔진 있음'), findsOneWidget);
     expect(_tileText(_firmwareTile, '대기'), findsOneWidget);
@@ -241,7 +240,7 @@ void main() {
     await _tap(tester, find.byKey(_engineTile));
     expect(find.byKey(_apply).hitTestable(), findsOneWidget);
     expect(find.byKey(const ValueKey('settings-app-update')), findsNothing);
-    await _tap(tester, find.byKey(_firmwareTab));
+    await _tap(tester, find.byKey(_firmwareTile));
     expect(
       find.byKey(const ValueKey('firmware-path')).hitTestable(),
       findsOneWidget,
@@ -260,6 +259,56 @@ void main() {
     expect(find.text('업데이트는 [설정 저장]과 별개입니다.'), findsOneWidget);
     expect(tester.takeException(), isNull);
     await _close(tester);
+  });
+
+  testWidgets('overview tiles are keyboard-accessible selection buttons', (
+    tester,
+  ) async {
+    final semantics = tester.ensureSemantics();
+    await _dashboard(tester, _FakeHub()..release = _dashboardRelease);
+    await _openUpdatePage(tester);
+
+    void expectTile(Key key, {required bool selected, bool? focused}) {
+      expect(
+        tester.getSemantics(find.byKey(key)),
+        isSemantics(
+          isButton: true,
+          isFocusable: true,
+          isSelected: selected,
+          isFocused: focused,
+          hasTapAction: true,
+          isInMutuallyExclusiveGroup: true,
+        ),
+      );
+    }
+
+    await _tap(tester, find.byKey(_dashboardTile));
+    expectTile(_dashboardTile, selected: true, focused: true);
+    expectTile(_engineTile, selected: false);
+    expectTile(_firmwareTile, selected: false);
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pumpAndSettle();
+    expectTile(_engineTile, selected: false, focused: true);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expectTile(_dashboardTile, selected: false);
+    expectTile(_engineTile, selected: true, focused: true);
+    expect(find.byKey(_apply).hitTestable(), findsOneWidget);
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pumpAndSettle();
+    expectTile(_firmwareTile, selected: false, focused: true);
+    await tester.sendKeyEvent(LogicalKeyboardKey.space);
+    await tester.pumpAndSettle();
+    expectTile(_engineTile, selected: false);
+    expectTile(_firmwareTile, selected: true, focused: true);
+    expect(
+      find.byKey(const ValueKey('firmware-path')).hitTestable(),
+      findsOneWidget,
+    );
+    await _close(tester);
+    semantics.dispose();
   });
 
   testWidgets(
@@ -321,7 +370,7 @@ void main() {
         findsOneWidget,
       );
       await capture('dashboard');
-      await _tap(tester, find.byKey(_engineTab));
+      await _tap(tester, find.byKey(_engineTile));
       for (final key in [
         _check,
         _apply,
@@ -332,7 +381,7 @@ void main() {
         expect(find.byKey(key).hitTestable(), findsOneWidget);
       }
       await capture('engine');
-      await _tap(tester, find.byKey(_firmwareTab));
+      await _tap(tester, find.byKey(_firmwareTile));
       expect(
         find.byKey(const ValueKey('firmware-path')).hitTestable(),
         findsOneWidget,

@@ -205,6 +205,9 @@ class _GlobalSettingsState extends State<_GlobalSettings> {
     hasError: false,
   ));
   _UpdateTab _updateTab = _UpdateTab.dashboard;
+  final _updateTabFocus = {
+    for (final tab in _UpdateTab.values) tab: FocusNode(debugLabel: tab.label),
+  };
   bool _openedUpdates = false;
   bool _initialTabPending = false;
   bool _wasFirmwareRunning = false;
@@ -294,6 +297,9 @@ class _GlobalSettingsState extends State<_GlobalSettings> {
     _engineActivity.removeListener(_updateActivityChanged);
     _firmwareActivity.dispose();
     _engineActivity.dispose();
+    for (final focus in _updateTabFocus.values) {
+      focus.dispose();
+    }
     _hub.dispose();
     _hubCode.dispose();
     _hospital.dispose();
@@ -439,7 +445,7 @@ class _GlobalSettingsState extends State<_GlobalSettings> {
   }
 
   void _selectUpdateTab(_UpdateTab tab) {
-    FocusScope.of(context).unfocus();
+    _updateTabFocus[tab]!.requestFocus();
     setState(() {
       _initialTabPending = false;
       _updateTab = tab;
@@ -726,46 +732,17 @@ class _GlobalSettingsState extends State<_GlobalSettings> {
           AppSpace.x24,
           AppSpace.x12,
         ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            ListenableBuilder(
-              listenable: widget.controller,
-              builder: (context, _) => Row(
-                children: [
-                  for (final tab in _UpdateTab.values) ...[
-                    if (tab != _UpdateTab.dashboard)
-                      const SizedBox(width: AppSpace.x8),
-                    Expanded(child: _overviewTile(tab, _updateSummary(tab))),
-                  ],
-                ],
-              ),
-            ),
-            const SizedBox(height: AppSpace.x8),
-            SegmentedButton<_UpdateTab>(
-              key: const ValueKey('settings-update-tabs'),
-              segments: [
-                for (final tab in _UpdateTab.values)
-                  ButtonSegment(
-                    value: tab,
-                    label: Text(
-                      tab.label,
-                      key: ValueKey('settings-update-tab-${tab.name}'),
-                    ),
-                  ),
+        child: ListenableBuilder(
+          listenable: widget.controller,
+          builder: (context, _) => Row(
+            children: [
+              for (final tab in _UpdateTab.values) ...[
+                if (tab != _UpdateTab.dashboard)
+                  const SizedBox(width: AppSpace.x8),
+                Expanded(child: _overviewTile(tab, _updateSummary(tab))),
               ],
-              selected: {_updateTab},
-              showSelectedIcon: false,
-              style: SegmentedButton.styleFrom(
-                backgroundColor: AppColors.cardBg,
-                selectedBackgroundColor: AppColors.tintSurface,
-                selectedForegroundColor: AppColors.brandInk,
-                side: const BorderSide(color: AppColors.cardBorder),
-                visualDensity: VisualDensity.compact,
-              ),
-              onSelectionChanged: (tabs) => _selectUpdateTab(tabs.single),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
       Expanded(
@@ -882,8 +859,10 @@ class _GlobalSettingsState extends State<_GlobalSettings> {
       _UpdateTab.firmware => _firmwareActivity.value.running,
     };
     return Semantics(
+      container: true,
       selected: selected,
       button: true,
+      inMutuallyExclusiveGroup: true,
       child: Material(
         color: selected ? AppColors.tintSurface : AppColors.cardBg,
         shape: RoundedRectangleBorder(
@@ -898,6 +877,8 @@ class _GlobalSettingsState extends State<_GlobalSettings> {
         clipBehavior: Clip.antiAlias,
         child: InkWell(
           key: ValueKey('settings-update-overview-${tab.name}'),
+          focusNode: _updateTabFocus[tab],
+          focusColor: AppColors.brandInk.withValues(alpha: .16),
           onTap: () => _selectUpdateTab(tab),
           child: Padding(
             padding: const EdgeInsets.symmetric(
@@ -920,6 +901,12 @@ class _GlobalSettingsState extends State<_GlobalSettings> {
                         overflow: TextOverflow.ellipsis,
                       ),
                     ),
+                    if (selected)
+                      const Icon(
+                        Icons.check_circle,
+                        size: 17,
+                        color: AppColors.brandInk,
+                      ),
                   ],
                 ),
                 Text(
