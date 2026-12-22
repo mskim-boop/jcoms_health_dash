@@ -50,7 +50,11 @@ void main() {
       addTearDown(tester.view.resetDevicePixelRatio);
       addTearDown(tester.view.resetPhysicalSize);
       final store = _MemoryStore();
-      final controller = _controller(store);
+      final controller = DashboardController(
+        patientRepository: _PatientFixture(),
+        vitalDataService: _HeartVitals(),
+        assignmentStore: store,
+      );
       await tester.pumpWidget(
         RepaintBoundary(
           key: _heartCaptureKey,
@@ -60,6 +64,8 @@ void main() {
       await tester.pumpAndSettle();
       await _tap(tester, _filter('전체회전'));
       await _tap(tester, _filter('2층'));
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pumpAndSettle();
       expect(_cardText('201-3', '55'), findsOneWidget);
       expect(_cardText('201-3', '심박 위험'), findsOneWidget);
       expect(find.text('보정'), findsNothing);
@@ -77,36 +83,57 @@ void main() {
       expect(controller.settings.heartCorrection, HeartCorrection.raw);
       await tester.drag(find.byType(ListView).last, const Offset(0, 600));
       await tester.pumpAndSettle();
-      await _captureHeart(tester, 'hrc-settings');
+      expect(
+        find.text(
+          '침대별 최근 1시간 심박 중앙값을 기준으로 변동 폭을 25%로 줄입니다. 1시간 기록이 없으면 원본값을 표시합니다.',
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.text('보정값 = 최근 1시간 중앙값 + (현재 심박 − 중앙값) × 0.25'),
+        findsOneWidget,
+      );
+      expect(
+        find.text('예: 중앙값 80일 때 70 → 77.5 · 80 → 80.0 · 90 → 82.5 BPM'),
+        findsOneWidget,
+      );
+      await _captureHeart(tester, 'hrm-settings');
       await _tap(tester, find.text('설정 저장'));
       expect(controller.settings.heartCorrection, HeartCorrection.quarterSwing);
       expect(
         (await store.loadSettings())!.heartCorrection,
         HeartCorrection.quarterSwing,
       );
-      expect(_cardText('201-3', '78.1'), findsOneWidget);
+      if (controller
+              .vitalFor(
+                controller.allBeds.firstWhere((b) => b.label == '201-3'),
+              )!
+              .heart !=
+          55) {
+        await tester.pump(const Duration(seconds: 5));
+        await tester.pumpAndSettle();
+      }
+      expect(_cardText('201-3', '73.8'), findsOneWidget);
       expect(_cardText('201-3', '정상'), findsOneWidget);
       expect(_cardText('201-3', '보정'), findsOneWidget);
       expect(_cardText('201-3', '18'), findsOneWidget);
       expect(
         controller.alertStatistics.events.where(
-          (a) => a.metric == AlertMetric.heart,
+          (a) => a.metric == AlertMetric.heart && a.bed.label == '201-3',
         ),
         isEmpty,
       );
-      await tester.pump(const Duration(seconds: 5));
-      await tester.pumpAndSettle();
-      await _captureHeart(tester, 'hrc-bed');
+      await _captureHeart(tester, 'hrm-bed');
 
       await _tap(tester, _cardText('201-3', 'BPM'));
-      expect(find.text('78.1 bpm'), findsWidgets);
+      expect(find.text('76.9 bpm'), findsWidgets);
       expect(find.text('(원본 55.0)'), findsOneWidget);
       expect(find.text('18.0 rpm'), findsWidgets);
       final raw = tester.widget<Text>(find.text('(원본 55.0)'));
       expect(raw.style!.color, AppColors.textSecondary);
       await tester.ensureVisible(find.text('(원본 55.0)'));
       await tester.pumpAndSettle();
-      await _captureHeart(tester, 'hrc-log');
+      await _captureHeart(tester, 'hrm-log');
       await _tap(tester, find.byTooltip('닫기'));
 
       await _tap(tester, find.text('전체 설정'));
@@ -114,6 +141,15 @@ void main() {
       await _tap(tester, find.byKey(const ValueKey('heart-correction-raw')));
       await _tap(tester, find.text('설정 저장'));
       expect(controller.settings.heartCorrection, HeartCorrection.raw);
+      if (controller
+              .vitalFor(
+                controller.allBeds.firstWhere((b) => b.label == '201-3'),
+              )!
+              .heart !=
+          55) {
+        await tester.pump(const Duration(seconds: 5));
+        await tester.pumpAndSettle();
+      }
       expect(_cardText('201-3', '55'), findsOneWidget);
       expect(_cardText('201-3', '보정'), findsNothing);
       expect(
@@ -123,7 +159,7 @@ void main() {
         isNotEmpty,
       );
       await _tap(tester, _cardText('201-3', 'BPM'));
-      expect(find.text('55.0 bpm'), findsWidgets);
+      expect(find.text('67.5 bpm'), findsWidgets);
       expect(find.text('(원본 55.0)'), findsNothing);
       await tester.pumpWidget(const SizedBox());
     },
@@ -1746,6 +1782,23 @@ class _VitalFixture extends VitalDataService {
           _ => 0,
         },
       ),
+  ];
+}
+
+class _HeartVitals extends _VitalFixture {
+  @override
+  int get maxRowCount => 2;
+
+  @override
+  List<VitalRow> rowsOf(String label) => [
+    if (label == '201-3')
+      VitalRow(
+        recordedAt: DateTime(2026, 8, 11, 7, 59),
+        heart: 80,
+        resp: 18,
+        fall: 0,
+      ),
+    ...super.rowsOf(label),
   ];
 }
 

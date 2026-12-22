@@ -12,10 +12,21 @@ class VitalRow {
   final double resp; // K열: dist(호흡)
   final double heart; // M열: rate(심박동)
 
+  final double? heartMedian; // Median of raw heart readings before recordedAt.
+
   const VitalRow({
     this.recordedAt,
+    this.heartMedian,
     required this.fall,
     required this.resp,
     required this.heart,
   });
+
+  VitalRow withHeartMedian(double? median) => VitalRow(
+    recordedAt: recordedAt,
+    fall: fall,
+    resp: resp,
+    heart: heart,
+    heartMedian: median,
+  );
 }

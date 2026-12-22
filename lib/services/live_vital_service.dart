@@ -2,6 +2,9 @@ import 'dart:convert';
 import 'dart:io';
 
 import '../models/vital_row.dart';
+import '../models/heart_correction.dart';
+import '../logic/record_range.dart';
+import 'hub_client.dart';
 import 'hub_access.dart';
 import 'vital_source.dart';
 
@@ -17,12 +20,17 @@ class LiveVitalService implements VitalSource {
   LiveVitalService(this.baseUrl, {HttpClient? client, String? accessCode})
     : _access = HubAccess.parse(accessCode),
       _client =
-          client ?? HubAccess.clientFor(baseUrl, HubAccess.parse(accessCode));
+          client ?? HubAccess.clientFor(baseUrl, HubAccess.parse(accessCode)) {
+    _hub = HubClient(baseUrl, client: _client, accessCode: accessCode);
+  }
 
   final HubAccess? _access;
 
   final String baseUrl;
   final HttpClient _client;
+  late final HubClient _hub;
+  final _heartWindows = <String, HeartMedianWindow>{};
+  final _heartTimes = <String, DateTime>{};
   final _current = <String, VitalRow>{};
   final _history = <String, List<VitalRow>>{};
   final _lastTs = <String, String>{};
@@ -86,8 +94,8 @@ class LiveVitalService implements VitalSource {
       if (label == null) continue;
       final row = rowFromHub(item);
       if (row == null) continue;
-      _current[label] = row;
       final ts = item['ts'] as String;
+      _current[label] = await _withLiveMedian(label, row, ts);
       if (_lastTs[label] == ts) continue;
       _lastTs[label] = ts;
       final minute = ts.substring(0, 16);
@@ -104,11 +112,53 @@ class LiveVitalService implements VitalSource {
     }
   }
 
+  Future<VitalRow> _withLiveMedian(
+    String label,
+    VitalRow row,
+    String ts,
+  ) async {
+    final time = row.recordedAt;
+    if (time == null) return row;
+    var window = _heartWindows[label];
+    final previous = _heartTimes[label];
+    var seed = window == null || (previous != null && time.isBefore(previous));
+    if (!seed) {
+      final hadReadings = !window.isEmpty;
+      window.medianBefore(time);
+      seed = hadReadings && window.isEmpty;
+    }
+    if (seed) {
+      window = HeartMedianWindow();
+      _heartWindows[label] = window;
+      try {
+        final range = RecordRange.custom(
+          time.toLocal().subtract(heartMedianDuration),
+          time.toLocal(),
+          now: time.toLocal(),
+        );
+        final history = await _hub.history(label, range);
+        for (final sample in history.rows) {
+          final stamp = sample.recordedAt!;
+          if (stamp.isBefore(time)) window.observe(stamp, sample.heart);
+        }
+      } catch (_) {
+        // A missing seed must not prevent live readings from being displayed.
+      }
+    }
+    _heartTimes[label] = time;
+    final median = _lastTs[label] == ts
+        ? window!.medianBefore(time)
+        : window!.observe(time, row.heart);
+    return row.withHeartMedian(median);
+  }
+
   /// Per-minute rows from the hub database for the last [historyDays] days.
   Future<void> _loadHistory(String label) async {
     final from = DateTime.now().subtract(const Duration(days: historyDays));
+    final visibleFrom = DateTime(from.year, from.month, from.day);
+    final lookback = visibleFrom.subtract(heartMedianDuration);
     final stamp =
-        '${from.year.toString().padLeft(4, '0')}-${_two(from.month)}-${_two(from.day)}';
+        '${lookback.year.toString().padLeft(4, '0')}-${_two(lookback.month)}-${_two(lookback.day)} ${_two(lookback.hour)}:00:00';
     try {
       final request = await _client
           .getUrl(
@@ -117,7 +167,7 @@ class LiveVitalService implements VitalSource {
                 'label': label,
                 'from': stamp,
                 'step': '60',
-                'limit': '$historyLimit',
+                'limit': '${historyLimit + 60}',
               },
             ),
           )
@@ -129,10 +179,10 @@ class LiveVitalService implements VitalSource {
       final body = await response.transform(utf8.decoder).join();
       if (response.statusCode != 200) return;
       final rows = (jsonDecode(body) as Map<String, dynamic>)['rows'] as List;
-      final loaded = [
+      final loaded = withHeartMedians([
         for (final item in rows.cast<Map<String, dynamic>>())
           ?rowFromHistory(item),
-      ];
+      ]).where((row) => !row.recordedAt!.isBefore(visibleFrom)).toList();
       // Keep live minutes that arrived while loading.
       final live = _history[label] ?? const <VitalRow>[];
       final last = loaded.isEmpty ? null : loaded.last.recordedAt;
@@ -148,7 +198,12 @@ class LiveVitalService implements VitalSource {
 
   void _append(String label, VitalRow row) {
     final history = _history.putIfAbsent(label, () => []);
-    history.add(row);
+    final time = row.recordedAt!;
+    // The preload may already contain the current (partially filled) minute.
+    if (history.isNotEmpty && history.last.recordedAt == time) {
+      history.removeLast();
+    }
+    history.add(row.withHeartMedian(heartMedianBefore(history, time)));
     if (history.length > historyLimit) {
       history.removeRange(0, history.length - historyLimit);
     }

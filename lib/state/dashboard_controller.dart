@@ -9,6 +9,7 @@ import '../logic/alert_statistics.dart';
 import '../logic/measurement_statistics.dart';
 import '../logic/record_range.dart';
 import '../models/bed.dart';
+import '../models/heart_correction.dart';
 import '../models/monitor_settings.dart';
 import '../models/vital_row.dart';
 import '../services/app_update.dart';
@@ -451,7 +452,10 @@ class DashboardController extends ChangeNotifier {
     'action': action,
     'time': now.toUtc().toIso8601String(),
     'reason': r.reasons.join(' · '),
-    if (r.heart.alertText.isNotEmpty) 'heartRaw': r.row!.heart,
+    if (r.heart.alertText.isNotEmpty) ...{
+      'heartRaw': r.row!.heart,
+      'heartMedian': r.row!.heartMedian,
+    },
     'recordedAt': r.row?.recordedAt?.toIso8601String(),
   };
 
@@ -560,6 +564,8 @@ class DashboardController extends ChangeNotifier {
       range,
       measurementsSince: bed.measurementsSince,
       isCurrent: isCurrent,
+      includeHeartMedian:
+          _settings.heartCorrection == HeartCorrection.quarterSwing,
     );
   }
 
@@ -831,14 +837,20 @@ class DashboardController extends ChangeNotifier {
 
   void _updateAssignmentRows(Bed bed) {
     final since = bed.measurementsSince;
-    if (since == null) {
+    if (since == null || _vitals.isLive) {
       _assignmentRows.remove(bed.label);
       return;
     }
-    _assignmentRows[bed.label] = _vitals.rowsOf(bed.label).where((row) {
-      final time = row.recordedAt;
-      return time != null && !time.isBefore(since);
-    }).toList();
+    // The assignment filters displayed rows, while their median is per bed.
+    final rows =
+        _vitals
+            .rowsOf(bed.label)
+            .where((row) => row.recordedAt != null)
+            .toList()
+          ..sort((a, b) => a.recordedAt!.compareTo(b.recordedAt!));
+    _assignmentRows[bed.label] = withHeartMedians(
+      rows,
+    ).where((row) => !row.recordedAt!.isBefore(since)).toList();
   }
 
   List<VitalRow> _rowsOf(String label) {
@@ -859,7 +871,24 @@ class DashboardController extends ChangeNotifier {
     if (bed.isVacant) return null;
     if (_vitals.isLive) return _vitals.current(bed.label, 0);
     final rows = _rowsOf(bed.label);
-    return rows.isEmpty ? null : rows[_cursor % rows.length];
+    if (rows.isEmpty) return null;
+    final row = rows[_cursor % rows.length];
+    final time = row.recordedAt;
+    return time == null
+        ? row
+        : row.withHeartMedian(
+            heartMedianBefore(_vitals.rowsOf(bed.label), time),
+          );
+  }
+
+  /// Older journal entries did not save the median. Recover it from the
+  /// available bed history at the recorded measurement time.
+  double? journalHeartMedian(Map<String, dynamic> entry) {
+    final label = entry['bed'] as String?;
+    final stamp = entry['recordedAt'] ?? entry['time'];
+    final time = stamp is String ? DateTime.tryParse(stamp) : null;
+    if (label == null || time == null) return null;
+    return heartMedianBefore(_vitals.rowsOf(label), time);
   }
 
   @override

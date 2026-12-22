@@ -5,6 +5,7 @@ import 'package:intl/intl.dart';
 
 import '../logic/record_range.dart';
 import '../models/vital_row.dart';
+import '../models/heart_correction.dart';
 import 'app_update.dart';
 import 'hub_access.dart';
 import 'live_vital_service.dart';
@@ -697,6 +698,7 @@ class HubClient {
     DateTime? measurementsSince,
     bool Function()? isCurrent,
     int limit = historyLimit,
+    bool includeHeartMedian = false,
   }) async {
     final step = range.end.difference(range.start) > const Duration(hours: 4)
         ? 60
@@ -720,6 +722,8 @@ class HubClient {
           ? bucket.add(Duration(seconds: step))
           : bucket;
     }
+    final visibleFrom = from;
+    if (includeHeartMedian) from = from.subtract(heartMedianDuration);
     var paged = false;
     while (!from.isAfter(until)) {
       // Bound work on archived data too (the hub unpacks it before LIMIT).
@@ -769,7 +773,12 @@ class HubClient {
       }
       if (!from.isAfter(until)) paged = true;
     }
-    return (rows: rows, step: step, paged: paged);
+    final visible = includeHeartMedian
+        ? withHeartMedians(
+            rows,
+          ).where((row) => !row.recordedAt!.isBefore(visibleFrom)).toList()
+        : rows;
+    return (rows: visible, step: step, paged: paged);
   }
 
   Future<List<HubModule>> modules() async {

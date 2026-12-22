@@ -14,7 +14,9 @@ class MeasurementHistory {
   }) {
     for (final bed in beds) {
       if (bed.isVacant) continue;
-      final rows = rowsOf(bed.label);
+      final rows =
+          rowsOf(bed.label).where((row) => row.recordedAt != null).toList()
+            ..sort((a, b) => a.recordedAt!.compareTo(b.recordedAt!));
       DateTime? first;
       DateTime? last;
       for (final row in rows) {
@@ -111,14 +113,18 @@ class MeasurementHistory {
       for (final source in sources) {
         final bed = source.bed;
         if (floor != 0 && bed.floor != floor) continue;
-        for (final row in source.rows) {
+        for (final row in withHeartMedians(source.rows)) {
           final time = row.recordedAt?.toLocal();
           if (time == null ||
               !range.contains(time) ||
               VitalStatus.isAbsent(row.fall)) {
             continue;
           }
-          final heart = heartRateForDisplay(row.heart, heartCorrection);
+          final heart = heartRateForDisplay(
+            row.heart,
+            heartCorrection,
+            median: row.heartMedian,
+          );
           if (patientBedLabel != null) {
             readings.add((
               recordedAt: time,

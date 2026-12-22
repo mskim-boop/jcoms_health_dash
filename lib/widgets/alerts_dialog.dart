@@ -131,6 +131,7 @@ class _AlertsDialogState extends State<_AlertsDialog> {
                   history: showingPending ? null : controller.alertStatistics,
                   journal: controller.alertJournal,
                   heartCorrection: controller.settings.heartCorrection,
+                  journalHeartMedian: controller.journalHeartMedian,
                 ),
               ],
             ),

@@ -37,12 +37,14 @@ class AlertHistory extends StatefulWidget {
     required this.history,
     required this.journal,
     this.heartCorrection = HeartCorrection.raw,
+    this.journalHeartMedian,
   });
 
   // Null while the history tab is hidden, so we don't compute statistics for it.
   final AlertStatistics? history;
   final List<Map<String, dynamic>> journal;
   final HeartCorrection heartCorrection;
+  final double? Function(Map<String, dynamic>)? journalHeartMedian;
 
   @override
   State<AlertHistory> createState() => _AlertHistoryState();
@@ -277,7 +279,8 @@ class _AlertHistoryState extends State<AlertHistory> {
                 _filters(range),
                 _HistorySummary(
                   count: journal.length,
-                  description: '침상별 조치와 상태 변경을 최신순으로 표시합니다. 경보 단계는 기록 당시 기준이며, 심박값은 현재 보정 설정을 반영합니다.',
+                  description:
+                      '침상별 조치와 상태 변경을 최신순으로 표시합니다. 경보 단계는 기록 당시 기준이며, 심박값은 현재 보정 설정을 반영합니다.',
                 ),
               ],
             );
@@ -300,7 +303,11 @@ class _AlertHistoryState extends State<AlertHistory> {
             alternate: index.isOdd,
             condition: _journalCondition(entry),
             patient: '${entry['bed']}호 · ${entry['patient']}',
-            reason: _journalReason(entry, widget.heartCorrection),
+            reason: _journalReason(
+              entry,
+              widget.heartCorrection,
+              widget.journalHeartMedian,
+            ),
             time: alertLocalTime(entry['time']),
             action: entry['action']?.toString() ?? '—',
           );
@@ -331,7 +338,11 @@ String _measurementText(
 // The journal records the actual historical action and severity. Render its
 // heart reading with the current display preference using the captured raw
 // value; older records contain only the rounded original in the reason.
-String _journalReason(Map<String, dynamic> entry, HeartCorrection correction) {
+String _journalReason(
+  Map<String, dynamic> entry,
+  HeartCorrection correction,
+  double? Function(Map<String, dynamic>)? journalHeartMedian,
+) {
   final reason = (entry['reason']?.toString() ?? '').replaceAll(
     '낙상 위험',
     '낙상 의심',
@@ -344,6 +355,11 @@ String _journalReason(Map<String, dynamic> entry, HeartCorrection correction) {
       final heart = heartRateForDisplay(
         raw?.toDouble() ?? double.tryParse(match[2]!),
         correction,
+        median: correction == HeartCorrection.quarterSwing
+            ? (entry.containsKey('heartMedian')
+                  ? (entry['heartMedian'] as num?)?.toDouble()
+                  : journalHeartMedian?.call(entry))
+            : null,
       );
       final value = correction == HeartCorrection.quarterSwing && heart.isFinite
           ? heart.toStringAsFixed(1)

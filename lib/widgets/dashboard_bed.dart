@@ -75,8 +75,11 @@ class DashboardBed {
   bool get heartCorrected =>
       settings.heartCorrection == HeartCorrection.quarterSwing;
 
-  double get heartReading =>
-      heartRateForDisplay(row?.heart, settings.heartCorrection);
+  double get heartReading => heartRateForDisplay(
+    row?.heart,
+    settings.heartCorrection,
+    median: row?.heartMedian,
+  );
 
   String get formattedHeart => heartCorrected && heartReading.isFinite
       ? heartReading.toStringAsFixed(1)
