@@ -1,5 +1,7 @@
 import 'dart:math' as math;
 
+// Keep the same Material components as the dashboard.
+// ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 
@@ -128,6 +130,7 @@ class _AlertsDialogState extends State<_AlertsDialog> {
                 AlertHistory(
                   history: showingPending ? null : controller.alertStatistics,
                   journal: controller.alertJournal,
+                  heartCorrection: controller.settings.heartCorrection,
                 ),
               ],
             ),

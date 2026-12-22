@@ -8,6 +8,7 @@ import 'package:rhc_monitor/logic/alert_statistics.dart';
 import 'package:rhc_monitor/logic/measurement_statistics.dart';
 import 'package:rhc_monitor/logic/record_range.dart';
 import 'package:rhc_monitor/models/bed.dart';
+import 'package:rhc_monitor/models/heart_correction.dart';
 import 'package:rhc_monitor/models/vital_row.dart';
 import 'package:rhc_monitor/services/hub_client.dart';
 import 'package:rhc_monitor/widgets/alert_history.dart';
@@ -55,6 +56,72 @@ Future<void> _enterRange(WidgetTester tester, {String end = '10:00'}) async {
 }
 
 void main() {
+  testWidgets(
+    'custom hub history uses current heart correction with raw log values',
+    (tester) async {
+      final bed = _bed('201');
+      await _mount(
+        tester,
+        StatisticsPage(
+          patient: bed,
+          history: MeasurementHistory(
+            [bed],
+            (_) => [_row(_at(8), 80)],
+            heartCorrection: HeartCorrection.quarterSwing,
+          ),
+          loadHistory: (_, range, isCurrent) async =>
+              (rows: [_row(_at(9), 70)], step: 1, paged: false),
+        ),
+      );
+      expect(find.text('84.3 bpm'), findsWidgets);
+      await _tap(tester, '2024.02.29');
+      await _enterRange(tester);
+      expect(find.text('81.8 bpm'), findsWidgets);
+      expect(find.text('(원본 70.0)'), findsOneWidget);
+      expect(find.text('18.0 rpm'), findsWidgets);
+      expect(find.text('(원본 80.0)'), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'action journal heart values use the current display preference',
+    (tester) async {
+      final journal = [
+        {
+          'bed': '201-1',
+          'patient': '예시',
+          'reason': '심박 위험 55 BPM',
+          'action': '조치완료',
+          'time': _at(9).toIso8601String(),
+        },
+        {
+          'bed': '201-1',
+          'patient': '예시',
+          'reason': '심박 주의 86.8 BPM',
+          'heartRaw': 90.0,
+          'action': '조치완료',
+          'time': _at(10).toIso8601String(),
+        },
+      ];
+      final history = AlertStatistics.fromMeasurements([], (_) => []);
+      Widget view(HeartCorrection correction) => AlertHistory(
+        history: history,
+        journal: journal,
+        heartCorrection: correction,
+      );
+      await _mount(tester, view(HeartCorrection.quarterSwing));
+      await _tap(tester, '조치 기록');
+      expect(find.text('심박 위험 78.1 BPM'), findsOneWidget);
+      expect(find.text('심박 주의 86.8 BPM'), findsOneWidget);
+      await tester.pumpWidget(
+        MaterialApp(home: Scaffold(body: view(HeartCorrection.raw))),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('심박 위험 55 BPM'), findsOneWidget);
+      expect(find.text('심박 주의 90 BPM'), findsOneWidget);
+    },
+  );
+
   test('custom label, minute boundaries, now and whole-day presets', () {
     final start = DateTime(2026, 12, 22, 9);
     final end = DateTime(2026, 12, 22, 13, 30);

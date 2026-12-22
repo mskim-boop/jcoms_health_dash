@@ -72,6 +72,7 @@ void main() {
     await _tap(tester, find.text('전체 설정'));
     expect(hub.reads, 2);
     await _tap(tester, find.byKey(const ValueKey('settings-menu-alert')));
+    await _scrollToCard(tester);
     expect(_selected(tester), 4);
     expect(find.text(_warning), findsOneWidget);
     await _tap(tester, find.text('설정 저장'));
@@ -109,16 +110,7 @@ void main() {
     await _tap(tester, find.text('설정 저장'));
     expect(find.text('허브가 낙상 민감도 설정을 거부했습니다.'), findsOneWidget);
     expect(find.byKey(const ValueKey('settings-dirty-alert')), findsOneWidget);
-    await tester.scrollUntilVisible(
-      _level(4),
-      250,
-      scrollable: find
-          .ancestor(
-            of: find.byKey(const ValueKey('range-0-0')),
-            matching: find.byType(Scrollable),
-          )
-          .first,
-    );
+    await _scrollToCard(tester);
     expect(_selected(tester), 4);
     expect(hub.level, 1);
     hub.refuse = false;
@@ -219,6 +211,25 @@ Future<void> _open(
   await _tap(tester, find.text('전체 설정'));
   expect(hub.reads, 1);
   await _tap(tester, find.byKey(const ValueKey('settings-menu-alert')));
+  // The 심박 보정 card sits above this one, so the lazy list builds it only once scrolled to.
+  await _scrollToCard(tester);
+}
+
+Future<void> _scrollToCard(WidgetTester tester) async {
+  if (_level(4).evaluate().isNotEmpty) {
+    await tester.ensureVisible(_level(4));
+    await tester.pumpAndSettle();
+    return;
+  }
+  // The page list, not the text field's own Scrollable inside range-0-0.
+  await tester.scrollUntilVisible(
+    _level(4),
+    250,
+    scrollable: find
+        .ancestor(of: find.text('심박 보정'), matching: find.byType(Scrollable))
+        .first,
+  );
+  await tester.pumpAndSettle();
 }
 
 Future<void> _revealCard(WidgetTester tester) async {

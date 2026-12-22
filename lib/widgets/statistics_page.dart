@@ -67,7 +67,11 @@ class _StatisticsPageState extends State<StatisticsPage> {
       final result = await load(bed, custom, isCurrent);
       if (!isCurrent()) return;
       setState(() {
-        _snapshot = MeasurementHistory([bed], (_) => result.rows);
+        _snapshot = MeasurementHistory(
+          [bed],
+          (_) => result.rows,
+          heartCorrection: widget.history.heartCorrection,
+        );
         _notice = [
           if (result.step == 60) '1분 평균값을 기준으로 집계합니다.',
           if (result.paged) '허브 조회 한도에 맞춰 전체 기간을 나누어 불러왔습니다.',
@@ -264,10 +268,21 @@ class _PatientReadingsState extends State<_PatientReadings> {
                                     : _timestampMillis)
                                 .format(reading.recordedAt),
                           ),
-                          Text(
-                            reading.heart.isFinite
-                                ? _measurement(reading.heart, 'bpm')
-                                : '— bpm',
+                          Wrap(
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            spacing: 4,
+                            children: [
+                              Text(
+                                reading.heart.isFinite
+                                    ? _measurement(reading.heart, 'bpm')
+                                    : '— bpm',
+                              ),
+                              if (reading.rawHeart case final raw?)
+                                Text(
+                                  '(원본 ${_metricFormat.format(raw)})',
+                                  style: recordSecondaryStyle,
+                                ),
+                            ],
                           ),
                           Text(
                             reading.breath.isFinite

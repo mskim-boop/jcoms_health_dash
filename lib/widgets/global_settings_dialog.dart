@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../models/monitor_settings.dart';
+import '../models/heart_correction.dart';
 import '../services/hub_access.dart';
 import '../services/hub_client.dart';
 import '../state/dashboard_controller.dart';
@@ -240,6 +241,7 @@ class _GlobalSettingsState extends State<_GlobalSettings> {
   bool get _fallDirty => _fallLevel != _initialFallLevel;
   late bool _live = _initial.hubUrl != null;
   late bool _autoUpdate = _initial.autoUpdate;
+  late HeartCorrection _heartCorrection = _initial.heartCorrection;
   late final _hub = TextEditingController(
     text: _initial.hubUrl ?? MonitorSettings.defaultHubUrl,
   );
@@ -366,6 +368,7 @@ class _GlobalSettingsState extends State<_GlobalSettings> {
       _Section.hospital,
     if (!listEquals(_range(0)?.boundaries, _initial.heart.boundaries) ||
         !listEquals(_range(1)?.boundaries, _initial.breath.boundaries) ||
+        _heartCorrection != _initial.heartCorrection ||
         _fallDirty)
       _Section.alert,
     if (_hubChanged) _Section.hub,
@@ -437,6 +440,7 @@ class _GlobalSettingsState extends State<_GlobalSettings> {
     try {
       final next = MonitorSettings(
         heart: heart,
+        heartCorrection: _heartCorrection,
         breath: breath,
         floorOverrides: overrides,
         hubUrl: hub,
@@ -1002,6 +1006,8 @@ class _GlobalSettingsState extends State<_GlobalSettings> {
     _Section.alert => _page([
       _rangeCard(0, '심박', 'BPM', Icons.favorite_outline),
       const SizedBox(height: AppSpace.x12),
+      _heartCorrectionCard(),
+      const SizedBox(height: AppSpace.x12),
       _rangeCard(1, '호흡', 'RPM', Icons.air),
       const SizedBox(height: AppSpace.x12),
       _fallLevelCard(),
@@ -1370,6 +1376,53 @@ class _GlobalSettingsState extends State<_GlobalSettings> {
         Text(title, style: _quiet),
         const SizedBox(height: AppSpace.x4),
         Text(value, style: AppType.strong),
+      ],
+    ),
+  );
+
+  Widget _heartCorrectionCard() => _Panel(
+    padding: const EdgeInsets.symmetric(
+      horizontal: AppSpace.x16,
+      vertical: AppSpace.x8,
+    ),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Text('심박 보정', style: AppType.strong),
+        RadioGroup<HeartCorrection>(
+          groupValue: _heartCorrection,
+          onChanged: (value) {
+            if (value != null) _change(() => _heartCorrection = value);
+          },
+          child: const Column(
+            children: [
+              RadioListTile(
+                key: ValueKey('heart-correction-raw'),
+                value: HeartCorrection.raw,
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                title: Text('원본값 사용 (현재 방식, 기본)'),
+                subtitle: Text('레이더가 측정한 심박을 그대로 표시합니다.', style: _quiet),
+              ),
+              RadioListTile(
+                key: ValueKey('heart-correction-quarter'),
+                value: HeartCorrection.quarterSwing,
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                title: Text('25% 변동 폭 보정'),
+                subtitle: Text(
+                  '가민 비교 시험(1회)에서 구한 값으로 오프셋 +4.67 BPM을 더하고 84 BPM 기준으로 변동 폭을 25%로 줄입니다. 평균 일치도는 오르지만 실제 심박 변화를 덜 따라갑니다.',
+                  style: _quiet,
+                ),
+              ),
+            ],
+          ),
+        ),
+        const Text('보정값 = 84 + (원본 + 4.67 − 83.42) × 0.25', style: _quiet),
+        const Text(
+          '예시: 70 → 81.81 · 80 → 84.31 · 90 → 86.81 BPM',
+          style: _quiet,
+        ),
       ],
     ),
   );

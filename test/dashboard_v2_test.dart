@@ -1,14 +1,16 @@
 import 'dart:async';
 import 'dart:io';
-import 'dart:ui' show PointerDeviceKind, SemanticsAction;
+import 'dart:ui' show ImageByteFormat, PointerDeviceKind, SemanticsAction;
 
 // Keep the same Material components as the dashboard.
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rhc_monitor/main.dart';
 import 'package:rhc_monitor/models/bed.dart';
+import 'package:rhc_monitor/models/heart_correction.dart';
 import 'package:rhc_monitor/models/monitor_settings.dart';
 import 'package:rhc_monitor/models/vital_level.dart';
 import 'package:rhc_monitor/logic/alert_statistics.dart';
@@ -24,6 +26,108 @@ import 'package:rhc_monitor/widgets/dashboard_bed.dart';
 import 'package:rhc_monitor/widgets/dashboard_filters.dart';
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  if (_heartCaptureDir != null) {
+    setUpAll(() async {
+      final loader = FontLoader('NotoSansKR');
+      for (final weight in ['Regular', 'Medium', 'Bold', 'Black']) {
+        loader.addFont(
+          rootBundle.load('assets/fonts/NotoSansCJKkr-$weight.otf'),
+        );
+      }
+      await loader.load();
+      await (FontLoader(
+        'MaterialIcons',
+      )..addFont(rootBundle.load('fonts/MaterialIcons-Regular.otf'))).load();
+    });
+  }
+
+  testWidgets(
+    'heart correction saves, updates cards and displays original log values',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1366, 768);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+      final store = _MemoryStore();
+      final controller = _controller(store);
+      await tester.pumpWidget(
+        RepaintBoundary(
+          key: _heartCaptureKey,
+          child: RhcMonitorApp(createController: () => controller),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await _tap(tester, _filter('전체회전'));
+      await _tap(tester, _filter('2층'));
+      expect(_cardText('201-3', '55'), findsOneWidget);
+      expect(_cardText('201-3', '심박 위험'), findsOneWidget);
+      expect(find.text('보정'), findsNothing);
+
+      await _tap(tester, find.text('전체 설정'));
+      await _tap(tester, find.byKey(const ValueKey('settings-menu-alert')));
+      await _tap(
+        tester,
+        find.byKey(const ValueKey('heart-correction-quarter')),
+      );
+      expect(
+        find.byKey(const ValueKey('settings-dirty-alert')),
+        findsOneWidget,
+      );
+      expect(controller.settings.heartCorrection, HeartCorrection.raw);
+      await tester.drag(find.byType(ListView).last, const Offset(0, 600));
+      await tester.pumpAndSettle();
+      await _captureHeart(tester, 'hrc-settings');
+      await _tap(tester, find.text('설정 저장'));
+      expect(controller.settings.heartCorrection, HeartCorrection.quarterSwing);
+      expect(
+        (await store.loadSettings())!.heartCorrection,
+        HeartCorrection.quarterSwing,
+      );
+      expect(_cardText('201-3', '78.1'), findsOneWidget);
+      expect(_cardText('201-3', '정상'), findsOneWidget);
+      expect(_cardText('201-3', '보정'), findsOneWidget);
+      expect(_cardText('201-3', '18'), findsOneWidget);
+      expect(
+        controller.alertStatistics.events.where(
+          (a) => a.metric == AlertMetric.heart,
+        ),
+        isEmpty,
+      );
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pumpAndSettle();
+      await _captureHeart(tester, 'hrc-bed');
+
+      await _tap(tester, _cardText('201-3', 'BPM'));
+      expect(find.text('78.1 bpm'), findsWidgets);
+      expect(find.text('(원본 55.0)'), findsOneWidget);
+      expect(find.text('18.0 rpm'), findsWidgets);
+      final raw = tester.widget<Text>(find.text('(원본 55.0)'));
+      expect(raw.style!.color, AppColors.textSecondary);
+      await tester.ensureVisible(find.text('(원본 55.0)'));
+      await tester.pumpAndSettle();
+      await _captureHeart(tester, 'hrc-log');
+      await _tap(tester, find.byTooltip('닫기'));
+
+      await _tap(tester, find.text('전체 설정'));
+      await _tap(tester, find.byKey(const ValueKey('settings-menu-alert')));
+      await _tap(tester, find.byKey(const ValueKey('heart-correction-raw')));
+      await _tap(tester, find.text('설정 저장'));
+      expect(controller.settings.heartCorrection, HeartCorrection.raw);
+      expect(_cardText('201-3', '55'), findsOneWidget);
+      expect(_cardText('201-3', '보정'), findsNothing);
+      expect(
+        controller.alertStatistics.events.where(
+          (a) => a.metric == AlertMetric.heart,
+        ),
+        isNotEmpty,
+      );
+      await _tap(tester, _cardText('201-3', 'BPM'));
+      expect(find.text('55.0 bpm'), findsWidgets);
+      expect(find.text('(원본 55.0)'), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
   testWidgets('old and new fall journal reasons retain the red severity', (
     tester,
   ) async {
@@ -539,7 +643,9 @@ void main() {
       }
 
       checkFall();
-      if (size.width == 1366) expect(side('201-15').width, inInclusiveRange(12, 16));
+      if (size.width == 1366) {
+        expect(side('201-15').width, inInclusiveRange(12, 16));
+      }
       if (size.width == 1920) expect(side('201-15').width, 16);
       await tester.sendKeyEvent(LogicalKeyboardKey.f11);
       await tester.pumpAndSettle();
@@ -1211,6 +1317,17 @@ void main() {
       await tester.pump();
       expect(text('range-0-1'), '69');
 
+      Future<void> scrollToBreath() async {
+        await tester.scrollUntilVisible(
+          key('range-handle-1-3'),
+          200,
+          scrollable: find
+              .ancestor(of: key('range-0-0'), matching: find.byType(Scrollable))
+              .first,
+        );
+      }
+
+      await scrollToBreath();
       await _tap(tester, key('range-handle-1-3'));
       await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
       await tester.pump();
@@ -1230,6 +1347,7 @@ void main() {
 
       await openAlert();
       expect(text('range-0-0'), '${dragged + 1}');
+      await scrollToBreath();
       expect(text('range-1-3'), '31');
       expect(key('settings-dirty-alert'), findsNothing);
       await tester.pumpWidget(const SizedBox());
@@ -1525,6 +1643,32 @@ Finder _bedSettingField(String label) => find.descendant(
   ),
   matching: find.byType(TextFormField),
 );
+
+const _heartCaptureKey = ValueKey('heart-capture');
+final _heartCaptureDir = Platform.environment['HEART_CAPTURE_DIR'];
+
+Future<void> _captureHeart(WidgetTester tester, String name) async {
+  if (_heartCaptureDir == null) return;
+  await tester.runAsync(() async {
+    for (final element in tester.elementList(find.byType(Image))) {
+      await precacheImage((element.widget as Image).image, element);
+    }
+  });
+  await tester.pumpAndSettle();
+  await tester.runAsync(() async {
+    final boundary = tester.renderObject<RenderRepaintBoundary>(
+      find.byKey(_heartCaptureKey),
+    );
+    final image = await boundary.toImage();
+    try {
+      final bytes = await image.toByteData(format: ImageByteFormat.png);
+      final file = File('$_heartCaptureDir/$name.png');
+      await file.writeAsBytes(bytes!.buffer.asUint8List());
+    } finally {
+      image.dispose();
+    }
+  });
+}
 
 Future<void> _tap(WidgetTester tester, Finder target) async {
   await tester.ensureVisible(target);

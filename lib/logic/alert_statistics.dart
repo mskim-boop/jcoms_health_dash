@@ -1,4 +1,5 @@
 import '../models/bed.dart';
+import '../models/heart_correction.dart';
 import '../models/monitor_settings.dart';
 import '../models/vital_level.dart';
 import '../models/vital_row.dart';
@@ -46,6 +47,7 @@ class AlertStatistics {
     Iterable<Bed> beds,
     List<VitalRow> Function(String bedLabel) rowsOf, {
     VitalRange heart = VitalRange.heartDefault,
+    HeartCorrection heartCorrection = HeartCorrection.raw,
     VitalRange breath = VitalRange.breathDefault,
   }) {
     final events = <AlertEvent>[];
@@ -70,11 +72,12 @@ class AlertStatistics {
           continue;
         }
 
+        final heartValue = heartRateForDisplay(row.heart, heartCorrection);
         for (final metric in AlertMetric.values) {
           final (value, level) = switch (metric) {
             AlertMetric.heart => (
-              row.heart,
-              VitalStatus.heartLevel(row.heart, heart),
+              heartValue,
+              VitalStatus.heartLevel(heartValue, heart),
             ),
             AlertMetric.respiration => (
               row.resp,

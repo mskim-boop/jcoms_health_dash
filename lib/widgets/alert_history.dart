@@ -6,6 +6,7 @@ import 'package:intl/intl.dart';
 import '../logic/alert_statistics.dart';
 import '../logic/record_range.dart';
 import '../models/vital_level.dart';
+import '../models/heart_correction.dart';
 import '../theme/app_theme.dart';
 import 'alert_presentation.dart';
 import 'dashboard_bed.dart';
@@ -31,11 +32,17 @@ enum _HistoryView { measurements, actions }
 /// Measurement episodes are metric-specific, while the journal is bed-level.
 /// Keep both available without assigning an action to an unverified episode.
 class AlertHistory extends StatefulWidget {
-  const AlertHistory({super.key, required this.history, required this.journal});
+  const AlertHistory({
+    super.key,
+    required this.history,
+    required this.journal,
+    this.heartCorrection = HeartCorrection.raw,
+  });
 
   // Null while the history tab is hidden, so we don't compute statistics for it.
   final AlertStatistics? history;
   final List<Map<String, dynamic>> journal;
+  final HeartCorrection heartCorrection;
 
   @override
   State<AlertHistory> createState() => _AlertHistoryState();
@@ -222,7 +229,7 @@ class _AlertHistoryState extends State<AlertHistory> {
                           ? BedCondition.danger
                           : BedCondition.caution,
                       patient: '${alert.bed.label}호 · ${alert.bed.name}',
-                      reason: _measurementText(alert),
+                      reason: _measurementText(alert, widget.heartCorrection),
                       time: alert.recordedAt,
                     ),
                 ],
@@ -270,7 +277,7 @@ class _AlertHistoryState extends State<AlertHistory> {
                 _filters(range),
                 _HistorySummary(
                   count: journal.length,
-                  description: '침상별 조치와 상태 변경을 최신순으로 표시합니다.',
+                  description: '침상별 조치와 상태 변경을 최신순으로 표시합니다. 경보 단계는 기록 당시 기준이며, 심박값은 현재 보정 설정을 반영합니다.',
                 ),
               ],
             );
@@ -293,10 +300,7 @@ class _AlertHistoryState extends State<AlertHistory> {
             alternate: index.isOdd,
             condition: _journalCondition(entry),
             patient: '${entry['bed']}호 · ${entry['patient']}',
-            reason: (entry['reason']?.toString() ?? '').replaceAll(
-              '낙상 위험',
-              '낙상 의심',
-            ),
+            reason: _journalReason(entry, widget.heartCorrection),
             time: alertLocalTime(entry['time']),
             action: entry['action']?.toString() ?? '—',
           );
@@ -314,11 +318,40 @@ class _AlertHistoryState extends State<AlertHistory> {
   }
 }
 
-String _measurementText(AlertEvent alert) => switch (alert.metric) {
-  AlertMetric.heart => '심박 ${alert.value.toStringAsFixed(0)} BPM',
+String _measurementText(
+  AlertEvent alert,
+  HeartCorrection correction,
+) => switch (alert.metric) {
+  AlertMetric.heart =>
+    '심박 ${alert.value.toStringAsFixed(correction == HeartCorrection.quarterSwing ? 1 : 0)} BPM',
   AlertMetric.respiration => '호흡 ${alert.value.toStringAsFixed(0)} RPM',
   AlertMetric.fall => '낙상 ${alert.level.fallAlertText}',
 };
+
+// The journal records the actual historical action and severity. Render its
+// heart reading with the current display preference using the captured raw
+// value; older records contain only the rounded original in the reason.
+String _journalReason(Map<String, dynamic> entry, HeartCorrection correction) {
+  final reason = (entry['reason']?.toString() ?? '').replaceAll(
+    '낙상 위험',
+    '낙상 의심',
+  );
+  final raw = entry['heartRaw'] as num?;
+  if (raw == null && correction == HeartCorrection.raw) return reason;
+  return reason.replaceAllMapped(
+    RegExp(r'(심박 (?:위험|주의) )([0-9]+(?:\.[0-9]+)?) BPM'),
+    (match) {
+      final heart = heartRateForDisplay(
+        raw?.toDouble() ?? double.tryParse(match[2]!),
+        correction,
+      );
+      final value = correction == HeartCorrection.quarterSwing && heart.isFinite
+          ? heart.toStringAsFixed(1)
+          : formatBedReading(heart);
+      return '${match[1]}$value BPM';
+    },
+  );
+}
 
 final _recordedSeverity = RegExp(
   r'^(?:낙상 (위험|의심|주의)|(?:심박|호흡) (위험|주의))(?: |$)',

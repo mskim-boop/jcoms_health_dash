@@ -636,8 +636,14 @@ class _BedCard extends StatelessWidget {
         color: AppColors.statusRed,
         width: size(12, 16),
       ),
-      BedCondition.danger => BorderSide(color: status.border, width: size(4, 5)),
-      BedCondition.caution => BorderSide(color: status.border, width: size(3, 4)),
+      BedCondition.danger => BorderSide(
+        color: status.border,
+        width: size(4, 5),
+      ),
+      BedCondition.caution => BorderSide(
+        color: status.border,
+        width: size(3, 4),
+      ),
       _ => BorderSide(color: AppColors.cardBorder, width: size(2, 2.5)),
     };
     final patient = bed.isVacant ? '환자 미등록' : '${bed.name} 어르신';
@@ -695,7 +701,8 @@ class _BedCard extends StatelessWidget {
           room: _room,
           label: '심박',
           icon: 'heart',
-          value: data.present ? formatBedReading(data.row!.heart) : '—',
+          value: data.present ? data.formattedHeart : '—',
+          corrected: data.heartCorrected,
           unit: 'BPM',
           level: data.heart,
           density: density,
@@ -907,8 +914,10 @@ class _VitalTile extends StatelessWidget {
     required this.unit,
     required this.level,
     required this.density,
+    this.corrected = false,
   });
 
+  final bool corrected;
   final String room;
   final VoidCallback onTap;
   final String label;
@@ -973,14 +982,39 @@ class _VitalTile extends StatelessWidget {
             height: size(15, 19),
             child: FittedBox(
               fit: BoxFit.scaleDown,
-              child: Text(
-                metricLabel,
-                style: TextStyle(
-                  color: level.alertText.isEmpty ? _cardMuted : ink,
-                  fontSize: size(13, 16),
-                  fontWeight: FontWeight.w700,
-                  height: 1.1,
-                ),
+              child: Row(
+                children: [
+                  Text(
+                    metricLabel,
+                    style: TextStyle(
+                      color: level.alertText.isEmpty ? _cardMuted : ink,
+                      fontSize: size(13, 16),
+                      fontWeight: FontWeight.w700,
+                      height: 1.1,
+                    ),
+                  ),
+                  if (corrected) ...[
+                    const SizedBox(width: 4),
+                    DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: AppColors.tintSurface,
+                        borderRadius: BorderRadius.circular(4),
+                      ),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 4),
+                        child: Text(
+                          '보정',
+                          style: TextStyle(
+                            color: AppColors.brandInk,
+                            fontSize: size(10, 12),
+                            fontWeight: FontWeight.w700,
+                            height: 1.2,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ],
               ),
             ),
           ),
@@ -996,7 +1030,8 @@ class _VitalTile extends StatelessWidget {
       container: true,
       button: true,
       label: '$room 기록',
-      value: '$metricLabel ${value == '—' ? '미측정' : '$value $unit'}',
+      value:
+          '$metricLabel${corrected ? ' 보정' : ''} ${value == '—' ? '미측정' : '$value $unit'}',
       onTap: onTap,
       child: InkWell(
         onTap: onTap,
