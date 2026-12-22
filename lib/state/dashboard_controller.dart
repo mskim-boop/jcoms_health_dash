@@ -17,6 +17,7 @@ import '../services/hub_client.dart';
 import '../services/live_vital_service.dart';
 import '../services/vital_data_service.dart';
 import '../services/vital_source.dart';
+import '../services/window_fullscreen.dart';
 
 const kRotationTick = Duration(seconds: 10);
 const kResumeDelay = Duration(seconds: 20);
@@ -33,9 +34,11 @@ class DashboardController extends ChangeNotifier {
     DateTime Function()? clock,
     AppUpdater? updater,
     void Function()? exitApp,
+    Future<void> Function(bool)? applyFullscreen,
   }) : _clock = clock ?? DateTime.now,
        _updater = updater ?? AppUpdater(),
        _exitApp = exitApp ?? (() => exit(0)),
+       _applyFullscreen = applyFullscreen ?? setWindowFullscreen,
        _patientRepository = patientRepository ?? PatientRepository(),
        _sourceInjected = vitalDataService != null,
        // Keep the public constructor parameter name.
@@ -57,6 +60,7 @@ class DashboardController extends ChangeNotifier {
   bool _ticking = false;
   final AppUpdater _updater;
   final void Function() _exitApp;
+  final Future<void> Function(bool) _applyFullscreen;
   DashboardRelease? _dashboardUpdate;
   int _updateTick = 0;
   late final String? _dashboardVersion = _updater.localVersion;
@@ -183,6 +187,8 @@ class DashboardController extends ChangeNotifier {
       if (!_disposed) notifyListeners();
       rethrow;
     }
+    // A window preference being saved must reach disk before the restart.
+    await _pendingSave;
     _exitApp();
   }
 
@@ -543,6 +549,14 @@ class DashboardController extends ChangeNotifier {
       } catch (_) {
         throw const FormatException('저장된 전체 설정을 읽지 못했습니다.');
       }
+      if (_settings.fullscreen) {
+        try {
+          await _applyFullscreen(true);
+        } catch (error) {
+          debugPrint('전체 화면을 복원하지 못했습니다. $error');
+          _settings = _settings.copyWith(fullscreen: false);
+        }
+      }
       if (!_sourceInjected && _settings.hubUrl != null) {
         _vitals.close();
         _vitals = _sourceFor(_settings);
@@ -672,6 +686,9 @@ class DashboardController extends ChangeNotifier {
 
   Future<void> saveSettings(MonitorSettings next) => _queueSave(() async {
     if (assignmentLoadError case final String error) throw StateError(error);
+    // The toolbar manages the local window preference independently of the
+    // settings dialog, which may have been opened before a keyboard toggle.
+    next = next.copyWith(fullscreen: _settings.fullscreen);
     final layout = _resolveLayout(next);
     for (final bed in _beds.values) {
       if (bed.isVacant || (layout[bed.room]?.contains(bed.bedNo) ?? false)) {
@@ -695,6 +712,26 @@ class DashboardController extends ChangeNotifier {
     _installLayout(layout);
     _startPlayback();
     await _scanAlerts();
+    if (!_disposed) notifyListeners();
+  });
+
+  Future<void> toggleFullscreen() => _changeFullscreen();
+
+  Future<void> exitFullscreen() => _changeFullscreen(false);
+
+  Future<void> _changeFullscreen([bool? requested]) => _queueSave(() async {
+    final previous = _settings.fullscreen;
+    final fullscreen = requested ?? !previous;
+    if (fullscreen == previous) return;
+    await _applyFullscreen(fullscreen);
+    final next = _settings.copyWith(fullscreen: fullscreen);
+    try {
+      await _assignmentStore.saveSettings(next);
+    } catch (_) {
+      await _applyFullscreen(previous);
+      rethrow;
+    }
+    _settings = next;
     if (!_disposed) notifyListeners();
   });
 
