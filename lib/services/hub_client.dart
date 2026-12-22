@@ -667,7 +667,14 @@ class HubClient {
     }
     final response = await request.close().timeout(wait);
     final text = await response.transform(utf8.decoder).join();
-    final decoded = text.isEmpty ? null : jsonDecode(text);
+    Object? decoded;
+    if (text.isNotEmpty) {
+      try {
+        decoded = jsonDecode(text);
+      } on FormatException {
+        if (response.statusCode == 200) rethrow;
+      }
+    }
     if (response.statusCode != 200) {
       final message = '${decoded is Map ? decoded['error'] : text}';
       throw _HubRequestError(
@@ -844,6 +851,44 @@ class HubClient {
       if (error.statusCode == 404) return null;
       rethrow;
     }
+  }
+
+  /// Null means the connected hub does not implement fall sensitivity.
+  Future<int?> fallLevel() async {
+    try {
+      return _readFallLevel(await _call('GET', '/api/fall-level'));
+    } on _HubRequestError catch (error) {
+      if (error.statusCode == 404) return null;
+      rethrow;
+    }
+  }
+
+  Future<int> setFallLevel(int level) async {
+    if (level < 1 || level > 4) {
+      throw ArgumentError.value(level, 'level');
+    }
+    try {
+      final saved = _readFallLevel(
+        await _call('POST', '/api/fall-level', {'level': level}),
+      );
+      if (saved != level) {
+        throw StateError('허브가 요청한 낙상 민감도를 적용하지 않았습니다.');
+      }
+      return saved;
+    } on _HubRequestError catch (error) {
+      throw StateError(switch (error.statusCode) {
+        404 => '이 허브는 낙상 민감도를 지원하지 않습니다 (허브 업데이트 필요)',
+        400 => '허브가 낙상 민감도 설정을 거부했습니다. 다시 확인해 주세요.',
+        _ => '낙상 민감도 저장에 실패했습니다 (오류 ${error.statusCode}).',
+      });
+    }
+  }
+
+  static int _readFallLevel(Object? data) {
+    if (data case {'level': final int level} when level >= 1 && level <= 4) {
+      return level;
+    }
+    throw const FormatException('허브의 낙상 민감도 응답이 올바르지 않습니다.');
   }
 
   Future<EngineInfo> setEngineAuto(bool auto) async => EngineInfo.fromJson(
