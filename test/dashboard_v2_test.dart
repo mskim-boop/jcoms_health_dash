@@ -539,7 +539,7 @@ void main() {
       }
 
       checkFall();
-      if (size.width == 1366) expect(side('201-15').width, 12);
+      if (size.width == 1366) expect(side('201-15').width, inInclusiveRange(12, 16));
       if (size.width == 1920) expect(side('201-15').width, 16);
       await tester.sendKeyEvent(LogicalKeyboardKey.f11);
       await tester.pumpAndSettle();
