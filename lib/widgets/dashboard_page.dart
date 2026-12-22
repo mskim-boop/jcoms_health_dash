@@ -13,6 +13,7 @@ import '../theme/app_theme.dart';
 import 'alert_presentation.dart';
 import 'alerts_dialog.dart';
 import 'dashboard_bed.dart';
+import 'dashboard_filters.dart';
 import 'dashboard_toolbar.dart';
 import 'dashboard_update_dialog.dart';
 import 'global_settings_dialog.dart';
@@ -278,62 +279,20 @@ class _DashboardPageState extends State<DashboardPage> {
                     compact: compactHeader,
                     onTap: () => _showAlerts(controller, openPending: true),
                   ),
-                Wrap(
-                  spacing: AppSpace.x8,
-                  runSpacing: AppSpace.x8,
-                  children: [
-                    for (final floor in [0, ...controller.floors])
-                      FilledButton(
-                        style: FilledButton.styleFrom(
-                          minimumSize: Size(54, compactHeader ? 36 : 44),
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: AppSpace.x16,
-                          ),
-                          backgroundColor: floor == _floor
-                              ? AppColors.floorBtnSelected
-                              : AppColors.cardBg,
-                          foregroundColor: floor == _floor
-                              ? Colors.white
-                              : AppColors.brandInk,
-                          side: BorderSide(
-                            color: floor == _floor
-                                ? AppColors.floorBtnSelected
-                                : AppColors.strongBorder,
-                          ),
-                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                          textStyle: compactHeader
-                              ? AppType.caption
-                              : AppType.button,
-                        ),
-                        onPressed: () => setState(() {
-                          _floor = floor;
-                          _locatedBed = null;
-                          _page = 0;
-                          _resumeAt = null;
-                        }),
-                        child: Text(floor == 0 ? '전체회전' : '$floor층'),
-                      ),
-                  ],
-                ),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    _StatusFilterChip(
-                      compact: compactHeader,
-                      count: beds.length,
-                      selected: _statusFilter == null,
-                      onTap: () => _selectStatus(null),
-                    ),
-                    for (final status in BedCondition.values)
-                      _StatusFilterChip(
-                        compact: compactHeader,
-                        status: status,
-                        count: counts[status]!,
-                        selected: _statusFilter == status,
-                        onTap: () => _selectStatus(status),
-                      ),
-                  ],
+                DashboardFilters(
+                  compact: compactHeader,
+                  floors: controller.floors,
+                  floor: _floor,
+                  status: _statusFilter,
+                  total: beds.length,
+                  counts: counts,
+                  onFloor: (floor) => setState(() {
+                    _floor = floor;
+                    _locatedBed = null;
+                    _page = 0;
+                    _resumeAt = null;
+                  }),
+                  onStatus: _selectStatus,
                 ),
                 const SizedBox.shrink(),
               ],
@@ -620,68 +579,6 @@ class _HeaderMetric extends StatelessWidget {
       ],
     ),
   );
-}
-
-class _StatusFilterChip extends StatelessWidget {
-  const _StatusFilterChip({
-    required this.compact,
-    this.status,
-    required this.count,
-    required this.selected,
-    required this.onTap,
-  });
-
-  final BedCondition? status;
-  final bool compact;
-  final int count;
-  final bool selected;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final color = status?.color ?? AppColors.floorBtnSelected;
-    final tint = status?.tint ?? AppColors.tintSurface;
-    return ChoiceChip(
-      padding: compact ? const EdgeInsets.symmetric(horizontal: 3) : null,
-      labelPadding: compact ? const EdgeInsets.symmetric(horizontal: 5) : null,
-      avatar: compact
-          ? null
-          : Icon(
-              status?.icon ?? Icons.grid_view_rounded,
-              size: 18,
-              color: color,
-            ),
-      label: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Text(status?.label ?? '전체 베드'),
-          const SizedBox(width: 7),
-          Text(
-            '$count',
-            style: TextStyle(
-              color: color,
-              fontSize: 16,
-              fontWeight: FontWeight.w800,
-              fontFeatures: _tabular,
-            ),
-          ),
-        ],
-      ),
-      labelStyle: TextStyle(
-        color: color,
-        fontFamily: AppType.family,
-        fontWeight: FontWeight.w700,
-        fontSize: 13,
-      ),
-      selected: selected,
-      showCheckmark: false,
-      backgroundColor: AppColors.cardBg,
-      selectedColor: tint,
-      side: BorderSide(color: selected ? color : AppColors.cardBorder),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-      onSelected: (_) => onTap(),
-    );
-  }
 }
 
 const _cardInk = AppColors.textPrimary;

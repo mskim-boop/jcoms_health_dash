@@ -1,6 +1,6 @@
 import 'dart:async';
 import 'dart:io';
-import 'dart:ui' show SemanticsAction;
+import 'dart:ui' show PointerDeviceKind, SemanticsAction;
 
 // Keep the same Material components as the dashboard.
 // ignore: deprecated_member_use
@@ -21,6 +21,7 @@ import 'package:rhc_monitor/theme/app_theme.dart';
 import 'package:rhc_monitor/widgets/alert_presentation.dart';
 import 'package:rhc_monitor/widgets/alert_history.dart';
 import 'package:rhc_monitor/widgets/dashboard_bed.dart';
+import 'package:rhc_monitor/widgets/dashboard_filters.dart';
 
 void main() {
   testWidgets('old and new fall journal reasons retain the red severity', (
@@ -557,6 +558,172 @@ void main() {
     });
   }
 
+  for (final size in [
+    const Size(1280, 800),
+    const Size(1366, 768),
+    const Size(1920, 1080),
+  ]) {
+    testWidgets('마우스로 층과 상태를 펼치고 선택해도 한 줄 높이를 유지한다 $size', (tester) async {
+      await tester.binding.setSurfaceSize(size);
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await tester.pumpWidget(
+        RhcMonitorApp(createController: () => _controller(_MemoryStore())),
+      );
+      await tester.pumpAndSettle();
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer();
+      addTearDown(mouse.removePointer);
+      final floor = _filter('전체회전');
+      final status = _filter('전체 베드');
+      final start = tester.getRect(status);
+      final bed = find.byKey(const ValueKey('201-1'));
+      final gridTop = tester.getTopLeft(bed).dy;
+      expect(start.center.dy, tester.getCenter(floor).dy);
+      expect(start.left - tester.getRect(floor).right, AppSpace.x8);
+      expect(_filter('2층'), findsNothing);
+      expect(_filter('위험'), findsNothing);
+      await mouse.moveTo(tester.getCenter(floor));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 80));
+      final midway = tester.getRect(status).left;
+      await tester.pumpAndSettle();
+      expect(midway, greaterThan(start.left));
+      expect(midway, lessThan(tester.getRect(status).left));
+      expect(
+        tester.getRect(_filter('7층')).right,
+        lessThan(tester.getRect(status).left),
+      );
+      expect(tester.getRect(status).right, lessThanOrEqualTo(size.width));
+      expect(tester.getTopLeft(bed).dy, gridTop);
+
+      Future<void> pick(String label) async {
+        final point = tester.getCenter(_filter(label));
+        await mouse.moveTo(point);
+        await mouse.down(point);
+        await mouse.up();
+        await tester.pumpAndSettle();
+      }
+
+      await pick('2층');
+      expect(_filter('7층'), findsNothing);
+      expect(find.text('2층 · 저장 기록 재생'), findsOneWidget);
+      expect(
+        find.descendant(of: status, matching: find.text('16')),
+        findsOneWidget,
+      );
+      await mouse.moveTo(tester.getCenter(status));
+      await tester.pumpAndSettle();
+      for (final condition in BedCondition.values) {
+        expect(_filter(condition.label).hitTestable(), findsOneWidget);
+      }
+      expect(tester.getTopLeft(bed).dy, gridTop);
+      await pick('위험');
+      expect(_filter('미배정'), findsNothing);
+      expect(
+        find.descendant(of: _filter('위험'), matching: find.text('2')),
+        findsOneWidget,
+      );
+      expect(find.text('201-3호'), findsOneWidget);
+      expect(find.text('201-15호'), findsOneWidget);
+      expect(bed, findsNothing);
+      await tester.pumpWidget(const SizedBox());
+    });
+  }
+
+  testWidgets('필터 밖으로 이동하면 잠시 후 닫히고 돌아오면 열린 상태를 유지한다', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1366, 768));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(
+      RhcMonitorApp(createController: () => _controller(_MemoryStore())),
+    );
+    await tester.pumpAndSettle();
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer();
+    addTearDown(mouse.removePointer);
+    await mouse.moveTo(tester.getCenter(_filter('전체 베드')));
+    await tester.pumpAndSettle();
+    await mouse.moveTo(Offset.zero);
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(_filter('위험').hitTestable(), findsOneWidget);
+    await mouse.moveTo(tester.getCenter(_filter('위험')));
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(_filter('위험').hitTestable(), findsOneWidget);
+    await mouse.moveTo(Offset.zero);
+    await tester.pump(const Duration(milliseconds: 310));
+    await tester.pumpAndSettle();
+    expect(_filter('위험'), findsNothing);
+    expect(_filter('전체 베드'), findsOneWidget);
+    expect(find.text('201-1호'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('터치와 Enter로 열고 전체 화면에서 Esc로 선택을 바꾸지 않고 닫는다', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1280, 800));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(
+      RhcMonitorApp(createController: () => _controller(_MemoryStore())),
+    );
+    await tester.pumpAndSettle();
+    await _tap(tester, _filter('전체회전'));
+    await _tap(tester, _filter('3층'));
+    await _tap(tester, _filter('전체 베드'));
+    await _tap(tester, _filter('정상'));
+    expect(find.text('301-1호'), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.f11);
+    await tester.pumpAndSettle();
+    for (final (label, other) in [('3층', '전체회전'), ('정상', '전체 베드')]) {
+      final trigger = Focus.of(
+        tester.element(
+          find.descendant(of: _filter(label), matching: find.text(label)),
+        ),
+      );
+      trigger.requestFocus();
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expect(_filter(other), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pumpAndSettle();
+      expect(Focus.of(tester.element(find.text(other))).hasFocus, isTrue);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(_filter(other), findsNothing);
+      expect(_filter(label), findsOneWidget);
+      expect(trigger.hasFocus, isTrue);
+      expect(find.text('전체 화면 종료'), findsOneWidget);
+    }
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(find.text('전체 화면'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('측정 상태가 바뀌면 펼친 목록과 선택한 상태의 수량을 갱신한다', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1366, 768));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final controller = DashboardController(
+      patientRepository: _PatientFixture(),
+      vitalDataService: _ChangingVitals(),
+      assignmentStore: _MemoryStore(),
+    );
+    await tester.pumpWidget(RhcMonitorApp(createController: () => controller));
+    await tester.pumpAndSettle();
+    await _tap(tester, _filter('전체 베드'));
+    Finder dangerCount(String value) =>
+        find.descendant(of: _filter('위험'), matching: find.text(value));
+    expect(dangerCount('1'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
+    expect(dangerCount('0'), findsOneWidget);
+    await _tap(tester, _filter('위험'));
+    expect(find.text('선택한 상태에 해당하는 베드가 없습니다.'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
+    expect(dangerCount('1'), findsOneWidget);
+    expect(find.text('201-3호'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('Automatic rotation uses three rows and never mixes floors', (
     tester,
   ) async {
@@ -594,6 +761,7 @@ void main() {
 
     expect(find.text('201-1호'), findsOneWidget);
 
+    await _tap(tester, find.text('전체회전'));
     await _tap(tester, find.text('3층'));
     await tester.pump(kRotationTick);
     await tester.pumpAndSettle();
@@ -601,6 +769,7 @@ void main() {
     expect(find.text('301-1호'), findsOneWidget);
     expect(find.text('201-1호'), findsNothing);
 
+    await _tap(tester, find.text('3층'));
     await _tap(tester, find.text('전체회전'));
     await tester.binding.setSurfaceSize(const Size(820, 760));
     await tester.pumpAndSettle();
@@ -768,7 +937,8 @@ void main() {
       expect(tileColor('201-5', '심박'), const Color(0xFFF5F7FB));
       expect(within('201-7', find.text('낙상 주의')), findsOneWidget);
 
-      await _tap(tester, find.widgetWithText(ChoiceChip, '부재'));
+      await _tap(tester, find.text('전체 베드'));
+      await _tap(tester, _filter('부재'));
       expect(find.text('201-4호'), findsOneWidget);
       expect(find.text('201-1호'), findsNothing);
       expect(find.text('301-1호'), findsNothing);
@@ -824,8 +994,10 @@ void main() {
       RhcMonitorApp(createController: () => _controller(_MemoryStore())),
     );
     await tester.pumpAndSettle();
+    await _tap(tester, find.text('전체회전'));
     await _tap(tester, find.text('3층'));
-    await _tap(tester, find.widgetWithText(ChoiceChip, '정상'));
+    await _tap(tester, find.text('전체 베드'));
+    await _tap(tester, _filter('정상'));
     expect(find.text('201-15호'), findsNothing);
     expect(find.text('3층 · 저장 기록 재생'), findsOneWidget);
     final bed = find.byKey(const ValueKey('301-1'));
@@ -988,6 +1160,7 @@ void main() {
         ),
         findsOneWidget,
       );
+      await _tap(tester, find.text('전체회전'));
       await _tap(tester, find.text('2층'));
       await _tap(tester, find.byTooltip('다음 페이지'));
       await _tap(tester, find.text('202-3호'));
@@ -1337,6 +1510,11 @@ void main() {
     },
   );
 }
+
+Finder _filter(String label) => find.descendant(
+  of: find.byType(DashboardFilters),
+  matching: find.widgetWithText(FilledButton, label),
+);
 
 Finder _cardText(String bed, String text) =>
     find.descendant(of: find.byKey(ValueKey(bed)), matching: find.text(text));
