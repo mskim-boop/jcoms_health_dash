@@ -25,15 +25,19 @@ void main() {
   final time = DateTime(2026, 8, 11, 8);
 
   test(
-    'heart correction follows the comparison formula and preserves missing readings',
+    'heart correction follows the median formula and preserves missing readings',
     () {
       for (final (raw, corrected) in [
-        (70.0, 81.8125),
-        (80.0, 84.3125),
-        (90.0, 86.8125),
+        (70.0, 77.5),
+        (80.0, 80.0),
+        (90.0, 82.5),
       ]) {
-        expect(heartRateForDisplay(raw, correction), closeTo(corrected, 1e-10));
-        expect(heartRateForDisplay(raw, HeartCorrection.raw), raw);
+        expect(
+          heartRateForDisplay(raw, correction, median: 80),
+          closeTo(corrected, 1e-10),
+        );
+        expect(heartRateForDisplay(raw, HeartCorrection.raw, median: 80), raw);
+        expect(heartRateForDisplay(raw, correction), raw);
       }
       for (final mode in HeartCorrection.values) {
         for (final raw in [null, 0.0, double.nan]) {
@@ -42,6 +46,25 @@ void main() {
       }
     },
   );
+
+  test('sliding raw median includes exactly one preceding hour', () {
+    final window = HeartMedianWindow();
+    expect(window.observe(time, 70), isNull);
+    expect(window.observe(time, 90), isNull); // same time is excluded
+    expect(window.observe(time.add(const Duration(minutes: 30)), 100), 80);
+    expect(window.observe(time.add(const Duration(minutes: 50)), 0), 90);
+    expect(
+      window.observe(time.add(const Duration(minutes: 55)), double.nan),
+      90,
+    );
+    expect(window.medianBefore(time.add(const Duration(hours: 1))), 90);
+    expect(
+      window.medianBefore(time.add(const Duration(hours: 1, seconds: 1))),
+      100,
+    );
+    expect(window.medianBefore(time.add(const Duration(hours: 2))), isNull);
+    expect(window.isEmpty, isTrue);
+  });
 
   test('settings serialize both modes and default legacy settings to raw', () {
     for (final mode in HeartCorrection.values) {
@@ -59,11 +82,18 @@ void main() {
   test(
     'bed alerts and measurement alert history classify the displayed heart',
     () {
+      final baseline = VitalRow(
+        recordedAt: time.subtract(const Duration(minutes: 1)),
+        heart: 80,
+        resp: 18,
+        fall: 0,
+      );
       final row = VitalRow(recordedAt: time, heart: 55, resp: 27, fall: 0);
+
       final raw = DashboardBed(bed, row, MonitorSettings());
       final adjusted = DashboardBed(
         bed,
-        row,
+        row.withHeartMedian(80),
         MonitorSettings(heartCorrection: correction),
       );
       expect(raw.heart, VitalLevel.red);
@@ -91,7 +121,7 @@ void main() {
       );
       final adjustedEvents = AlertStatistics.fromMeasurements(
         [bed],
-        (_) => [row],
+        (_) => [baseline, row],
         heartCorrection: correction,
       ).events;
       expect(adjustedEvents.single.metric, AlertMetric.respiration);
@@ -99,17 +129,17 @@ void main() {
 
       final highHeart = VitalRow(
         recordedAt: time,
-        heart: 90,
+        heart: 110,
         resp: 18,
         fall: 0,
       );
       final correctedAlert = AlertStatistics.fromMeasurements(
         [bed],
-        (_) => [highHeart],
+        (_) => [baseline, highHeart],
         heartCorrection: correction,
       ).events.single;
       expect(correctedAlert.level, VitalLevel.orange);
-      expect(correctedAlert.value, closeTo(86.8125, 1e-10));
+      expect(correctedAlert.value, closeTo(87.5, 1e-10));
     },
   );
 
@@ -142,13 +172,13 @@ void main() {
         heartCorrection: correction,
       ).summarize(range, floor: 2, patientBedLabel: bed.label);
       expect(report.total.sampleCount, 2);
-      expect(report.total.heart!.average, closeTo(84.3125, 1e-10));
-      expect(report.total.heart!.minimum, closeTo(81.8125, 1e-10));
-      expect(report.total.heart!.maximum, closeTo(86.8125, 1e-10));
+      expect(report.total.heart!.average, closeTo(72.5, 1e-10));
+      expect(report.total.heart!.minimum, closeTo(70, 1e-10));
+      expect(report.total.heart!.maximum, closeTo(75, 1e-10));
       expect(report.total.breath!.average, 19);
       expect(report.heartTrend.nonNulls, [
-        closeTo(81.8125, 1e-10),
-        closeTo(86.8125, 1e-10),
+        closeTo(70, 1e-10),
+        closeTo(75, 1e-10),
       ]);
       expect(report.readings.map((row) => row.rawHeart), [null, 90, 70]);
       expect(report.readings.first.heart.isNaN, isTrue);

@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rhc_monitor/models/bed.dart';
+import 'package:rhc_monitor/models/heart_correction.dart';
 import 'package:rhc_monitor/models/monitor_settings.dart';
 import 'package:rhc_monitor/models/vital_level.dart';
 import 'package:rhc_monitor/models/vital_row.dart';
@@ -91,17 +92,20 @@ void main() {
     late List<Map<String, dynamic>> history;
     late int historyCalls;
     Map<String, String>? historyQuery;
+    late List<Map<String, String>> historyQueries;
 
     setUp(() async {
       payload = [hubRow()];
       server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
       historyCalls = 0;
       history = [];
+      historyQueries = [];
       server.listen((request) {
         final path = request.uri.path;
         if (path == '/api/history') {
           historyCalls++;
           historyQuery = request.uri.queryParameters;
+          historyQueries.add(historyQuery!);
         }
         request.response
           ..statusCode = path == '/api/live' || path == '/api/history'
@@ -169,13 +173,65 @@ void main() {
       final live = LiveVitalService('http://127.0.0.1:${server.port}');
       await live.refresh();
       await live.refresh();
-      expect(historyCalls, 1);
+      expect(historyCalls, 2);
       expect(historyQuery!['step'], '60');
       expect(historyQuery!['label'], '302-1');
       final rows = live.rowsOf('302-1');
       expect(rows.map((r) => r.fall), [LiveFall.normal, LiveFall.suspected]);
       expect(rows.first.heart, 70.0);
       live.close();
+    });
+
+    test('live seeds each bed once and rolls raw readings forward', () async {
+      final live = LiveVitalService('http://127.0.0.1:${server.port}');
+      addTearDown(live.close);
+      history = [
+        hubRow(ts: '2026-12-07 15:40:00', heart: 80),
+        hubRow(ts: '2026-12-07 16:39:59', heart: 80),
+        hubRow(ts: '2026-12-07 16:40:00', heart: 110),
+      ];
+      payload = [hubRow(heart: 70)];
+      await live.refresh();
+      await live.refresh(); // duplicate value is not counted again
+      final first = live.current('302-1', 0)!;
+      expect(first.heartMedian, 80);
+      expect(
+        heartRateForDisplay(
+          first.heart,
+          HeartCorrection.quarterSwing,
+          median: first.heartMedian,
+        ),
+        77.5,
+      );
+      expect(historyQueries.where((q) => q['step'] == '1'), hasLength(1));
+      expect(historyQueries.first['from'], '2026-12-07 15:40:00');
+      expect(historyQueries.first['to'], '2026-12-07 16:40:00');
+      // A different bed with no earlier readings starts with its own raw value.
+      history = [];
+      payload.add(hubRow(label: '302-2', heart: 110));
+      await live.refresh();
+      expect(live.current('302-2', 0)!.heartMedian, isNull);
+      expect(
+        historyQueries.where((q) => q['step'] == '1' && q['label'] == '302-2'),
+        hasLength(1),
+      );
+      payload = [hubRow(ts: '2026-12-07 16:40:01', heart: 90)];
+      await live.refresh();
+      expect(live.current('302-1', 0)!.heartMedian, 75);
+      expect(
+        historyQueries.where((q) => q['step'] == '1' && q['label'] == '302-1'),
+        hasLength(1),
+      );
+      // After a full gap, seed the empty buffer once again.
+      history = [];
+      payload = [hubRow(ts: '2026-12-07 17:40:02', heart: 90)];
+      await live.refresh();
+      expect(live.current('302-1', 0)!.heartMedian, isNull);
+      await live.refresh();
+      expect(
+        historyQueries.where((q) => q['step'] == '1' && q['label'] == '302-1'),
+        hasLength(2),
+      );
     });
 
     test('an unreachable hub clears values and reports an error', () async {

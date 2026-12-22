@@ -62,7 +62,7 @@ class AlertStatistics {
             ..sort((a, b) => a.recordedAt!.compareTo(b.recordedAt!));
       final previousLevels = <AlertMetric, VitalLevel>{};
 
-      for (final row in rows) {
+      for (final row in withHeartMedians(rows)) {
         final time = row.recordedAt!.toLocal();
         if (earliest == null || time.isBefore(earliest)) earliest = time;
         if (latest == null || time.isAfter(latest)) latest = time;
@@ -72,7 +72,11 @@ class AlertStatistics {
           continue;
         }
 
-        final heartValue = heartRateForDisplay(row.heart, heartCorrection);
+        final heartValue = heartRateForDisplay(
+          row.heart,
+          heartCorrection,
+          median: row.heartMedian,
+        );
         for (final metric in AlertMetric.values) {
           final (value, level) = switch (metric) {
             AlertMetric.heart => (

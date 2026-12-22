@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rhc_monitor/logic/record_range.dart';
+import 'package:rhc_monitor/models/heart_correction.dart';
 import 'package:rhc_monitor/services/hub_client.dart';
 
 DateTime _at(int hour, [int minute = 0, int second = 0]) =>
@@ -38,7 +39,7 @@ void main() {
                   {
                     'ts': '2024-02-29 $ts',
                     'presence': ts == '09:00:01' ? '판정중' : '재실',
-                    'heart': 70,
+                    'heart': ts == '09:00:00' ? 90 : 70,
                     'breath': 18,
                   },
               ],
@@ -65,6 +66,32 @@ void main() {
         );
         expect(queries.last['step'], '60');
         expect(queries.last['to'], '2024-02-29 13:01:30');
+      },
+    );
+
+    test(
+      'heart correction queries the prior hour at the selected step',
+      () async {
+        pages = [
+          ['08:00:00', '08:59:00', '09:00:00'],
+        ];
+        final result = await client.history(
+          '201-1',
+          _range(_at(9), _at(15)),
+          includeHeartMedian: true,
+        );
+        expect(queries.single['from'], '2024-02-29 08:00:00');
+        expect(queries.single['step'], '60');
+        expect(result.rows.single.recordedAt, _at(9));
+        expect(result.rows.single.heartMedian, 70);
+        expect(
+          heartRateForDisplay(
+            result.rows.single.heart,
+            HeartCorrection.quarterSwing,
+            median: result.rows.single.heartMedian,
+          ),
+          75,
+        );
       },
     );
 

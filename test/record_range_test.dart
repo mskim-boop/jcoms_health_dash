@@ -69,14 +69,17 @@ void main() {
             (_) => [_row(_at(8), 80)],
             heartCorrection: HeartCorrection.quarterSwing,
           ),
-          loadHistory: (_, range, isCurrent) async =>
-              (rows: [_row(_at(9), 70)], step: 1, paged: false),
+          loadHistory: (_, range, isCurrent) async => (
+            rows: [_row(_at(8), 80), _row(_at(9), 70)],
+            step: 1,
+            paged: false,
+          ),
         ),
       );
-      expect(find.text('84.3 bpm'), findsWidgets);
+      expect(find.text('80.0 bpm'), findsWidgets);
       await _tap(tester, '2024.02.29');
       await _enterRange(tester);
-      expect(find.text('81.8 bpm'), findsWidgets);
+      expect(find.text('77.5 bpm'), findsWidgets);
       expect(find.text('(원본 70.0)'), findsOneWidget);
       expect(find.text('18.0 rpm'), findsWidgets);
       expect(find.text('(원본 80.0)'), findsNothing);
@@ -99,6 +102,7 @@ void main() {
           'patient': '예시',
           'reason': '심박 주의 86.8 BPM',
           'heartRaw': 90.0,
+          'heartMedian': 80.0,
           'action': '조치완료',
           'time': _at(10).toIso8601String(),
         },
@@ -111,8 +115,8 @@ void main() {
       );
       await _mount(tester, view(HeartCorrection.quarterSwing));
       await _tap(tester, '조치 기록');
-      expect(find.text('심박 위험 78.1 BPM'), findsOneWidget);
-      expect(find.text('심박 주의 86.8 BPM'), findsOneWidget);
+      expect(find.text('심박 위험 55.0 BPM'), findsOneWidget);
+      expect(find.text('심박 주의 82.5 BPM'), findsOneWidget);
       await tester.pumpWidget(
         MaterialApp(home: Scaffold(body: view(HeartCorrection.raw))),
       );
