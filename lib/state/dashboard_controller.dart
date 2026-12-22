@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart';
 
 import '../logic/alert_statistics.dart';
 import '../logic/measurement_statistics.dart';
+import '../logic/record_range.dart';
 import '../models/bed.dart';
 import '../models/monitor_settings.dart';
 import '../models/vital_row.dart';
@@ -536,6 +537,21 @@ class DashboardController extends ChangeNotifier {
       );
   MeasurementHistory get measurementHistory =>
       _measurements ??= MeasurementHistory(allBeds, _rowsOf);
+
+  Future<HubHistory> bedHistory(
+    Bed bed,
+    RecordRange range,
+    bool Function() isCurrent,
+  ) {
+    final hub = _hubClient;
+    if (hub == null) throw StateError('허브 연결 설정을 확인해 주세요.');
+    return hub.history(
+      bed.label,
+      range,
+      measurementsSince: bed.measurementsSince,
+      isCurrent: isCurrent,
+    );
+  }
 
   Future<void> init() async {
     try {

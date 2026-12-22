@@ -1,10 +1,13 @@
 import 'dart:math' as math;
 
+// Keep the same Material components as the dashboard.
+// ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 
 import '../logic/record_range.dart';
 import '../theme/app_theme.dart';
+import 'record_range_picker.dart';
 
 const _titleStyle = TextStyle(fontSize: 15, fontWeight: FontWeight.w700);
 const recordSecondaryStyle = TextStyle(
@@ -13,6 +16,14 @@ const recordSecondaryStyle = TextStyle(
 );
 final recordCountFormat = NumberFormat.decimalPattern('ko_KR');
 final _dateFormat = DateFormat('yyyy.MM.dd');
+final _dateTimeFormat = DateFormat('yyyy.MM.dd HH:mm');
+
+String recordRangeLabel(RecordRange range) {
+  final format = range.isCustom ? _dateTimeFormat : _dateFormat;
+  final start = format.format(range.start);
+  final end = format.format(range.end);
+  return start == end ? start : '$start ~ $end';
+}
 
 Future<T?> showRecordDialog<T>(BuildContext context, WidgetBuilder builder) =>
     showDialog<T>(
@@ -109,6 +120,8 @@ class RecordFilters extends StatelessWidget {
     this.floor,
     required this.range,
     required this.onPeriodChanged,
+    required this.onCustomRange,
+    this.lastCustom,
     this.onFloorChanged,
     this.extraFilter,
   });
@@ -118,15 +131,20 @@ class RecordFilters extends StatelessWidget {
   final RecordRange? range;
   final Widget? extraFilter;
   final ValueChanged<RecordPeriod> onPeriodChanged;
+  final ValueChanged<RecordRange> onCustomRange;
+  final RecordRange? lastCustom;
   final ValueChanged<int>? onFloorChanged;
+
+  Future<void> _pick(BuildContext context) async {
+    final selected = await showRecordRangePicker(context, lastCustom ?? range);
+    if (context.mounted && selected != null) onCustomRange(selected);
+  }
 
   @override
   Widget build(BuildContext context) {
     final range = this.range;
     final floor = this.floor;
     final onFloorChanged = this.onFloorChanged;
-    final start = range == null ? null : _dateFormat.format(range.start);
-    final end = range == null ? null : _dateFormat.format(range.end);
     return RecordCard(
       child: Wrap(
         spacing: 18,
@@ -139,7 +157,13 @@ class RecordFilters extends StatelessWidget {
             options: {
               for (final option in RecordPeriod.values) option: option.label,
             },
-            onChanged: onPeriodChanged,
+            onChanged: (value) {
+              if (value == RecordPeriod.custom) {
+                _pick(context);
+              } else {
+                onPeriodChanged(value);
+              }
+            },
           ),
           if (floor != null && onFloorChanged != null)
             RecordFilter(
@@ -149,24 +173,17 @@ class RecordFilters extends StatelessWidget {
               onChanged: onFloorChanged,
             ),
           ?extraFilter,
-          if (start != null)
-            Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const Icon(
-                  Icons.calendar_today_outlined,
-                  size: 15,
-                  color: AppColors.textSecondary,
-                ),
-                const SizedBox(width: 8),
-                Flexible(
-                  child: Text(
-                    start == end ? start : '$start ~ $end',
-                    style: const TextStyle(fontSize: 13),
-                  ),
-                ),
-              ],
+          TextButton.icon(
+            onPressed: () => _pick(context),
+            icon: const Icon(Icons.calendar_today_outlined, size: 17),
+            label: Text(
+              range == null ? '날짜와 시간 선택' : recordRangeLabel(range),
+              style: const TextStyle(
+                fontSize: 14,
+                fontFeatures: AppType.tabular,
+              ),
             ),
+          ),
         ],
       ),
     );

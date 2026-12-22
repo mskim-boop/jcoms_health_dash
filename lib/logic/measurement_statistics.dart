@@ -80,22 +80,12 @@ class MeasurementHistory {
     }
     if (firstMinute == null || lastMinute == null) return range;
     final span = lastMinute - firstMinute + 1;
-    final step = const [
-      1,
-      2,
-      5,
-      10,
-      15,
-      30,
-      60,
-      120,
-    ].firstWhere((minutes) => span <= 12 * minutes);
     return RecordRange(
       range.start,
       range.end,
       firstMinute: firstMinute,
       lastMinute: lastMinute,
-      minutesPerBucket: step,
+      minutesPerBucket: RecordRange.bucketMinutes(span),
     );
   }
 
