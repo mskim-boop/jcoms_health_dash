@@ -736,11 +736,11 @@ class _BedCard extends StatelessWidget {
     final border = switch (status) {
       BedCondition.danger when _suspected => BorderSide(
         color: AppColors.statusRed,
-        width: size(7, 10),
+        width: size(12, 16),
       ),
-      BedCondition.danger => BorderSide(color: status.border, width: 3),
-      BedCondition.caution => BorderSide(color: status.border, width: 2),
-      _ => const BorderSide(color: AppColors.cardBorder, width: 1.5),
+      BedCondition.danger => BorderSide(color: status.border, width: size(4, 5)),
+      BedCondition.caution => BorderSide(color: status.border, width: size(3, 4)),
+      _ => BorderSide(color: AppColors.cardBorder, width: size(2, 2.5)),
     };
     final patient = bed.isVacant ? '환자 미등록' : '${bed.name} 어르신';
     return Semantics(
