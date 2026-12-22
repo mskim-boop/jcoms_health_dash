@@ -864,8 +864,12 @@ class _BedCard extends StatelessWidget {
                     const SizedBox(width: AppSpace.x8),
                     statusBadge,
                     const SizedBox(width: AppSpace.x8),
-                  ] else
+                  ] else ...[
+                    // Narrow cards: the status sits beside the gear, not under it.
                     const Spacer(),
+                    Flexible(child: statusBadge),
+                    const SizedBox(width: AppSpace.x8),
+                  ],
                   settings,
                 ],
               ),
@@ -874,13 +878,7 @@ class _BedCard extends StatelessWidget {
             if (!inlineIdentity)
               SizedBox(
                 height: size(19, 23),
-                child: Row(
-                  children: [
-                    Expanded(flex: 3, child: nameLabel),
-                    const SizedBox(width: AppSpace.x4),
-                    Expanded(flex: 2, child: statusBadge),
-                  ],
-                ),
+                child: Align(alignment: Alignment.centerLeft, child: nameLabel),
               ),
             SizedBox(height: size(3, 7)),
             Expanded(
