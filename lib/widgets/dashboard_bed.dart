@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../logic/vital_status.dart';
 import '../models/bed.dart';
+import '../models/heart_correction.dart';
 import '../models/monitor_settings.dart';
 import '../models/vital_level.dart';
 import '../models/vital_row.dart';
@@ -71,8 +72,18 @@ class DashboardBed {
 
   bool get present => row != null && !VitalStatus.isAbsent(row!.fall);
 
+  bool get heartCorrected =>
+      settings.heartCorrection == HeartCorrection.quarterSwing;
+
+  double get heartReading =>
+      heartRateForDisplay(row?.heart, settings.heartCorrection);
+
+  String get formattedHeart => heartCorrected && heartReading.isFinite
+      ? heartReading.toStringAsFixed(1)
+      : formatBedReading(heartReading);
+
   VitalLevel get heart => present
-      ? VitalStatus.heartLevel(row!.heart, settings.heart)
+      ? VitalStatus.heartLevel(heartReading, settings.heart)
       : VitalLevel.gray;
   VitalLevel get breath => present
       ? VitalStatus.respLevel(row!.resp, settings.breath)
@@ -91,7 +102,7 @@ class DashboardBed {
       yield '낙상 ${fall.fallAlertText}';
     }
     if (heart.alertText.isNotEmpty) {
-      yield '심박 ${heart.alertText} ${formatBedReading(row!.heart)} BPM';
+      yield '심박 ${heart.alertText} $formattedHeart BPM';
     }
     if (breath.alertText.isNotEmpty) {
       yield '호흡 ${breath.alertText} ${formatBedReading(row!.resp)} RPM';

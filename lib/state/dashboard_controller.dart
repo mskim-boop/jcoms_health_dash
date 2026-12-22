@@ -447,6 +447,7 @@ class DashboardController extends ChangeNotifier {
     'action': action,
     'time': now.toUtc().toIso8601String(),
     'reason': r.reasons.join(' · '),
+    if (r.heart.alertText.isNotEmpty) 'heartRaw': r.row!.heart,
     'recordedAt': r.row?.recordedAt?.toIso8601String(),
   };
 
@@ -533,10 +534,15 @@ class DashboardController extends ChangeNotifier {
         allBeds,
         _rowsOf,
         heart: _settings.heart,
+        heartCorrection: _settings.heartCorrection,
         breath: _settings.breath,
       );
   MeasurementHistory get measurementHistory =>
-      _measurements ??= MeasurementHistory(allBeds, _rowsOf);
+      _measurements ??= MeasurementHistory(
+        allBeds,
+        _rowsOf,
+        heartCorrection: _settings.heartCorrection,
+      );
 
   Future<HubHistory> bedHistory(
     Bed bed,

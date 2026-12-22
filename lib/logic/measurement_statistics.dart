@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import '../models/bed.dart';
+import '../models/heart_correction.dart';
 import '../models/vital_row.dart';
 import 'record_range.dart';
 import 'vital_status.dart';
@@ -8,8 +9,9 @@ import 'vital_status.dart';
 class MeasurementHistory {
   MeasurementHistory(
     Iterable<Bed> beds,
-    List<VitalRow> Function(String bedLabel) rowsOf,
-  ) {
+    List<VitalRow> Function(String bedLabel) rowsOf, {
+    this.heartCorrection = HeartCorrection.raw,
+  }) {
     for (final bed in beds) {
       if (bed.isVacant) continue;
       final rows = rowsOf(bed.label);
@@ -32,6 +34,8 @@ class MeasurementHistory {
       }
     }
   }
+
+  final HeartCorrection heartCorrection;
 
   final _sources =
       <
@@ -114,19 +118,25 @@ class MeasurementHistory {
               VitalStatus.isAbsent(row.fall)) {
             continue;
           }
+          final heart = heartRateForDisplay(row.heart, heartCorrection);
           if (patientBedLabel != null) {
             readings.add((
               recordedAt: time,
-              heart: row.heart,
+              heart: heart,
+              rawHeart:
+                  heartCorrection == HeartCorrection.quarterSwing &&
+                      heart.isFinite
+                  ? row.heart
+                  : null,
               breath: row.resp,
             ));
           }
-          total.add(bed, row);
+          total.add(bed, heart, row.resp);
           byFloor
               .putIfAbsent(bed.floor, _MeasurementAccumulator.new)
-              .add(bed, row);
+              .add(bed, heart, row.resp);
           final bucket = buckets[range.bucketIndex(time)];
-          bucket.heart.add(row.heart);
+          bucket.heart.add(heart);
           bucket.breath.add(row.resp);
         }
       }
@@ -148,6 +158,7 @@ class MeasurementHistory {
 typedef MeasurementReading = ({
   DateTime recordedAt,
   double heart,
+  double? rawHeart,
   double breath,
 });
 
@@ -194,10 +205,10 @@ class _MeasurementAccumulator {
   final _heart = _MetricAccumulator();
   final _breath = _MetricAccumulator();
 
-  void add(Bed bed, VitalRow row) {
+  void add(Bed bed, double heart, double breath) {
     _beds.add(bed.label);
-    _heart.add(row.heart);
-    _breath.add(row.resp);
+    _heart.add(heart);
+    _breath.add(breath);
   }
 
   MeasurementSummary get summary => MeasurementSummary(

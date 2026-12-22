@@ -204,7 +204,7 @@ class _MinuteAccumulator {
         (_fall != LiveFall.suspected && row.fall < _fall)) {
       _fall = row.fall;
     }
-    if (row.heart.isFinite) {
+    if (row.heart.isFinite && row.heart != 0) {
       _heart += row.heart;
       _hearts++;
     }

@@ -1,5 +1,6 @@
 import '../services/hub_access.dart';
 import 'vital_level.dart';
+import 'heart_correction.dart';
 
 /// Four boundaries partition every reading, including fractional values.
 class VitalRange {
@@ -108,6 +109,7 @@ class LayoutPreset {
 class MonitorSettings {
   MonitorSettings({
     this.heart = VitalRange.heartDefault,
+    this.heartCorrection = HeartCorrection.raw,
     this.breath = VitalRange.breathDefault,
     Map<int, RoomLayout> floorOverrides = const {},
     this.hubUrl,
@@ -168,6 +170,7 @@ class MonitorSettings {
   }
 
   final VitalRange heart;
+  final HeartCorrection heartCorrection;
   final VitalRange breath;
 
   /// Floors without an override follow the patient workbook.
@@ -212,8 +215,10 @@ class MonitorSettings {
     Map<int, RoomLayout>? floorOverrides,
     List<LayoutPreset>? layoutPresets,
     bool? fullscreen,
+    HeartCorrection? heartCorrection,
   }) => MonitorSettings(
     heart: heart,
+    heartCorrection: heartCorrection ?? this.heartCorrection,
     breath: breath,
     floorOverrides: floorOverrides ?? this.floorOverrides,
     hubUrl: hubUrl,
@@ -227,6 +232,7 @@ class MonitorSettings {
   Map<String, Object?> toJson() => {
     'version': 1,
     'heart': heart.boundaries,
+    'heartCorrection': heartCorrection.name,
     'breath': breath.boundaries,
     'floors': {
       for (final floor in floorOverrides.entries) '${floor.key}': floor.value,
@@ -246,6 +252,10 @@ class MonitorSettings {
     }
     return MonitorSettings(
       heart: VitalRange.fromJson(json['heart']),
+      heartCorrection:
+          json['heartCorrection'] == HeartCorrection.quarterSwing.name
+          ? HeartCorrection.quarterSwing
+          : HeartCorrection.raw,
       breath: VitalRange.fromJson(json['breath']),
       floorOverrides: {
         for (final floor in (json['floors'] as Map<String, dynamic>).entries)
