@@ -183,12 +183,12 @@ class _PatientReadingsState extends State<_PatientReadings> {
                           ),
                           Text(
                             reading.heart.isFinite
-                                ? '${reading.heart} bpm'
+                                ? _measurement(reading.heart, 'bpm')
                                 : '— bpm',
                           ),
                           Text(
                             reading.breath.isFinite
-                                ? '${reading.breath} rpm'
+                                ? _measurement(reading.breath, 'rpm')
                                 : '— rpm',
                           ),
                         ],
