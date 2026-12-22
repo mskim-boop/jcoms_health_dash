@@ -96,34 +96,33 @@ void main() {
 
   final countdown = find.byKey(const ValueKey('dashboard-update-countdown'));
 
-  testWidgets(
-    'a slow hub does not make a settings save wait for piled-up ticks',
-    (tester) async {
-      await build(tester, autoUpdate: false);
-      vitals.refreshTime = const Duration(seconds: 9);
-      await wait(tester, 30);
-      // One tick at a time: about 30 s / 9 s, not one per 2 s.
-      expect(vitals.refreshes, lessThanOrEqualTo(5));
-      var saved = false;
-      unawaited(
-        controller
-            .saveSettings(
-              MonitorSettings(
-                hubUrl: controller.settings.hubUrl,
-                hospitalName: '새 병원',
-                autoUpdate: false,
-              ),
-            )
-            .then((_) => saved = true),
-      );
-      // At most the tick in progress runs before the save.
-      await tester.pump(const Duration(seconds: 10));
-      expect(saved, isTrue);
-      expect(store.settings!.hospitalName, '새 병원');
-      await done(tester);
-      await tester.pump(const Duration(seconds: 20));
-    },
-  );
+  testWidgets('a slow hub does not make a settings save wait for piled-up ticks', (
+    tester,
+  ) async {
+    await build(tester, autoUpdate: false);
+    vitals.refreshTime = const Duration(seconds: 9);
+    await wait(tester, 30);
+    // One tick at a time: about 30 s / 9 s, not one per 2 s.
+    expect(vitals.refreshes, lessThanOrEqualTo(5));
+    var saved = false;
+    unawaited(
+      controller
+          .saveSettings(
+            MonitorSettings(
+              hubUrl: controller.settings.hubUrl,
+              hospitalName: '새 병원',
+              autoUpdate: false,
+            ),
+          )
+          .then((_) => saved = true),
+    );
+    // At most the tick in progress runs before the save.
+    await tester.pump(const Duration(seconds: 10));
+    expect(saved, isTrue);
+    expect(store.settings!.hospitalName, '새 병원');
+    await done(tester);
+    await tester.pump(const Duration(seconds: 20));
+  });
   final downloading = find.byKey(const ValueKey('dashboard-update-download'));
   final manualUpdate = find.byKey(const ValueKey('dashboard-app-update'));
   final updateDialog = find.byKey(const ValueKey('dashboard-update-dialog'));
