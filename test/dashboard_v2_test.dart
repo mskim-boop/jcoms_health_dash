@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:ui' show SemanticsAction;
 
 // Keep the same Material components as the dashboard.
 // ignore: deprecated_member_use
@@ -16,6 +17,7 @@ import 'package:rhc_monitor/services/assignment_store.dart';
 import 'package:rhc_monitor/services/patient_repository.dart';
 import 'package:rhc_monitor/services/vital_data_service.dart';
 import 'package:rhc_monitor/state/dashboard_controller.dart';
+import 'package:rhc_monitor/theme/app_theme.dart';
 import 'package:rhc_monitor/widgets/alert_presentation.dart';
 import 'package:rhc_monitor/widgets/alert_history.dart';
 import 'package:rhc_monitor/widgets/dashboard_bed.dart';
@@ -73,73 +75,66 @@ void main() {
     }
   });
 
-  testWidgets(
-    'Dashboard opens alerts and each bed number opens its own statistics',
-    (tester) async {
-      await tester.binding.setSurfaceSize(const Size(1024, 720));
-      addTearDown(() => tester.binding.setSurfaceSize(null));
-      final controller = _controller(_MemoryStore());
-      await tester.pumpWidget(
-        RhcMonitorApp(createController: () => controller),
-      );
-      await tester.pumpAndSettle();
+  testWidgets('알림 창과 심박·호흡 타일에서 해당 병상의 통계를 연다', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1024, 720));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final controller = _controller(_MemoryStore());
+    await tester.pumpWidget(RhcMonitorApp(createController: () => controller));
+    await tester.pumpAndSettle();
 
-      expect(find.bySemanticsLabel('JcomsCare'), findsOneWidget);
-      expect(find.byIcon(Icons.schedule_outlined), findsOneWidget);
-      for (final title in ['모니터링', '통계', '정보등록', '사용자', '센서 현황']) {
-        expect(find.text(title), findsNothing);
-      }
-      expect(find.byTooltip('알림창 열기'), findsNothing);
-      expect(find.text('알림'), findsOneWidget);
-      await _tap(tester, find.text('알림'));
-      final dialog = find.byType(Dialog);
-      expect(dialog, findsOneWidget);
-      final panel = find.byKey(const ValueKey('alerts-dialog-panel'));
-      expect(tester.getCenter(panel).dx, 512);
-      expect(tester.getTopLeft(panel).dy, 20);
-      expect(find.byKey(const ValueKey('alert-pending-list')), findsOneWidget);
-      expect(
-        find.byKey(const ValueKey('alert-measurement-history')),
-        findsNothing,
-      );
-      expect(find.text('알림 이력'), findsOneWidget);
-      await _tap(tester, find.text('알림 이력'));
-      expect(
-        find.descendant(of: dialog, matching: find.text('심박 55 BPM')),
-        findsOneWidget,
-      );
-      await _tap(tester, find.byTooltip('닫기'));
-      expect(dialog, findsNothing);
-      expect(find.text('12뷰'), findsNothing);
+    expect(find.bySemanticsLabel('JcomsCare'), findsOneWidget);
+    expect(find.byIcon(Icons.schedule_outlined), findsOneWidget);
+    for (final title in ['모니터링', '통계', '정보등록', '사용자', '센서 현황']) {
+      expect(find.text(title), findsNothing);
+    }
+    expect(find.byTooltip('알림창 열기'), findsNothing);
+    expect(find.text('알림'), findsOneWidget);
+    await _tap(tester, find.text('알림'));
+    final dialog = find.byType(Dialog);
+    expect(dialog, findsOneWidget);
+    final panel = find.byKey(const ValueKey('alerts-dialog-panel'));
+    expect(tester.getCenter(panel).dx, 512);
+    expect(tester.getTopLeft(panel).dy, 20);
+    expect(find.byKey(const ValueKey('alert-pending-list')), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('alert-measurement-history')),
+      findsNothing,
+    );
+    expect(find.text('알림 이력'), findsOneWidget);
+    await _tap(tester, find.text('알림 이력'));
+    expect(
+      find.descendant(of: dialog, matching: find.text('심박 55 BPM')),
+      findsOneWidget,
+    );
+    await _tap(tester, find.byTooltip('닫기'));
+    expect(dialog, findsNothing);
+    expect(find.text('12뷰'), findsNothing);
 
-      await _tap(tester, find.text('예시 환자 가'));
-      expect(find.byType(Dialog), findsNothing);
-      await _tap(tester, find.text('201-1호'));
-      expect(find.text('201-1 · 베드 통계'), findsOneWidget);
-      expect(find.text('201-1 · 호실 설정'), findsNothing);
-      expect(find.text('평균 심박동 추이'), findsOneWidget);
-      expect(
-        find.descendant(of: dialog, matching: find.text('73.0 bpm')),
-        findsWidgets,
-      );
-      expect(
-        find.descendant(of: dialog, matching: find.text('55.0 bpm')),
-        findsNothing,
-      );
-      await _tap(tester, find.byTooltip('닫기'));
-      await _tap(tester, find.text('201-3호'));
-      expect(find.text('201-3 · 베드 통계'), findsOneWidget);
-      expect(
-        find.descendant(of: dialog, matching: find.text('55.0 bpm')),
-        findsWidgets,
-      );
-      await _tap(tester, find.byTooltip('닫기'));
-      await _tap(tester, find.text('201-2호'));
-      expect(find.text('201-2 · 베드 통계'), findsOneWidget);
-      expect(find.text('선택한 기간에 기록된 측정값이 없습니다.'), findsOneWidget);
-      await tester.pumpWidget(const SizedBox());
-    },
-  );
+    await _tap(tester, _cardText('201-1', '심박'));
+    expect(find.text('201-1 · 베드 통계'), findsOneWidget);
+    expect(find.text('201-1 · 호실 설정'), findsNothing);
+    expect(find.text('평균 심박동 추이'), findsOneWidget);
+    expect(
+      find.descendant(of: dialog, matching: find.text('73.0 bpm')),
+      findsWidgets,
+    );
+    expect(
+      find.descendant(of: dialog, matching: find.text('55.0 bpm')),
+      findsNothing,
+    );
+    await _tap(tester, find.byTooltip('닫기'));
+    await _tap(tester, _cardText('201-3', '호흡'));
+    expect(find.text('201-3 · 베드 통계'), findsOneWidget);
+    expect(
+      find.descendant(of: dialog, matching: find.text('55.0 bpm')),
+      findsWidgets,
+    );
+    await _tap(tester, find.byTooltip('닫기'));
+    await _tap(tester, _cardText('201-2', 'BPM'));
+    expect(find.text('201-2 · 베드 통계'), findsOneWidget);
+    expect(find.text('선택한 기간에 기록된 측정값이 없습니다.'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
 
   testWidgets('Alert history keeps period, severity, floor and 12-item pages', (
     tester,
@@ -390,21 +385,17 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
-  testWidgets('The gear beside each bed opens settings and saves updates', (
-    tester,
-  ) async {
+  testWidgets('이름이나 호실을 누르면 해당 병상 설정이 열리고 변경 사항이 저장된다', (tester) async {
     await tester.binding.setSurfaceSize(const Size(1400, 920));
     addTearDown(() => tester.binding.setSurfaceSize(null));
     final controller = _controller(_MemoryStore());
     await tester.pumpWidget(RhcMonitorApp(createController: () => controller));
     await tester.pumpAndSettle();
 
-    final settings = find.byTooltip('201-1 호실 설정');
-    expect(
-      tester.getRect(settings).left,
-      greaterThanOrEqualTo(tester.getRect(find.text('201-1호')).right),
-    );
-    await _tap(tester, settings);
+    expect(find.byTooltip('201-1 호실 설정'), findsNothing);
+    expect(_cardText('201-1', '어르신'), findsOneWidget);
+    expect(_cardText('201-2', '어르신'), findsNothing);
+    await _tap(tester, find.text('예시 환자 가'));
     expect(find.text('201-1 · 호실 설정'), findsOneWidget);
     expect(find.text('201-1 · 베드 통계'), findsNothing);
     await tester.enterText(_bedSettingField('나이 (만)'), '75');
@@ -413,18 +404,153 @@ void main() {
     expect(find.byTooltip('여 / 75'), findsOneWidget);
     expect(controller.allBeds.first.measurementsSince, isNull);
 
-    await _tap(tester, find.byTooltip('201-2 호실 설정'));
+    await _tap(tester, find.text('201-2호'));
     expect(find.text('201-2 · 호실 설정'), findsOneWidget);
     await tester.enterText(_bedSettingField('환자 이름 *'), '신규 환자');
     await tester.enterText(_bedSettingField('환자 등록번호'), 'V2-123');
     await _tap(tester, find.text('환자 정보 저장'));
     expect(find.text('신규 환자'), findsOneWidget);
+    expect(_cardText('201-2', '어르신'), findsOneWidget);
     final bed = controller.allBeds.firstWhere((bed) => bed.label == '201-2');
     expect(bed.patientId, 'V2-123');
     expect(bed.measurementsSince, isNotNull);
     expect(controller.vitalFor(bed), isNull);
     await tester.pumpWidget(const SizedBox());
   });
+
+  testWidgets('병상 설정과 두 기록 버튼은 키보드로도 각각 열린다', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1280, 800));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(
+      RhcMonitorApp(createController: () => _controller(_MemoryStore())),
+    );
+    await tester.pumpAndSettle();
+
+    final settings = find.bySemanticsLabel('201-1호 설정');
+    final logs = find.bySemanticsLabel('201-1호 기록');
+    expect(settings, findsOneWidget);
+    expect(logs, findsNWidgets(2));
+    for (final target in [settings, logs.first, logs.last]) {
+      final node = tester.getSemantics(target);
+      expect(node.flagsCollection.isButton, isTrue);
+      expect(node.getSemanticsData().hasAction(SemanticsAction.tap), isTrue);
+    }
+    expect(tester.getSemantics(logs.first).value, '심박 73 BPM');
+    expect(tester.getSemantics(logs.last).value, '호흡 18 RPM');
+    for (final (label, title) in [
+      ('201-1호', '호실 설정'),
+      ('BPM', '베드 통계'),
+      ('RPM', '베드 통계'),
+    ]) {
+      Focus.of(tester.element(_cardText('201-1', label))).requestFocus();
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expect(find.text('201-1 · $title'), findsOneWidget);
+      await _tap(tester, find.byTooltip(title == '호실 설정' ? '호실 설정 닫기' : '닫기'));
+    }
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  for (final size in [
+    const Size(1280, 800),
+    const Size(1366, 768),
+    const Size(1920, 1080),
+  ]) {
+    testWidgets('낙상 의심에만 네 면 경고를 표시하고 전체 화면에서도 배치를 유지한다 $size', (tester) async {
+      await tester.binding.setSurfaceSize(size);
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final controller = DashboardController(
+        patientRepository: _PatientFixture(),
+        vitalDataService: _VitalFixture(),
+        assignmentStore: _MemoryStore(),
+        applyFullscreen: (_) async {},
+      );
+      await tester.pumpWidget(
+        RhcMonitorApp(createController: () => controller),
+      );
+      await tester.pumpAndSettle();
+
+      BorderSide side(String bed) {
+        final material = tester.widget<Material>(
+          find
+              .descendant(
+                of: find.byKey(ValueKey(bed)),
+                matching: find.byType(Material),
+              )
+              .first,
+        );
+        return (material.shape! as RoundedRectangleBorder).side;
+      }
+
+      Rect bedRect(int number) =>
+          tester.getRect(find.byKey(ValueKey('201-$number')));
+      expect(bedRect(4).top, bedRect(1).top);
+      expect(bedRect(5).left, bedRect(1).left);
+      expect(bedRect(12).bottom, lessThanOrEqualTo(size.height));
+      expect(_cardText('201-1', '정상'), findsOneWidget);
+      expect(_cardText('201-3', '위험'), findsOneWidget);
+      expect(_cardText('201-5', '주의'), findsOneWidget);
+      expect(
+        side('201-3'),
+        const BorderSide(color: AppColors.riskBorder, width: 3),
+      );
+      expect(
+        side('201-5'),
+        const BorderSide(color: AppColors.watchBorder, width: 2),
+      );
+      expect(find.text('낙상의심'), findsNothing);
+      await _tap(tester, find.byTooltip('다음 페이지'));
+
+      void checkFall() {
+        final bed = find.byKey(const ValueKey('201-15'));
+        final rect = tester.getRect(bed);
+        final badge = _cardText('201-15', '낙상 의심');
+        expect(tester.widget<Text>(badge).style!.color, Colors.white);
+        expect(side('201-15').color, AppColors.statusRed);
+        final thickness = side('201-15').width;
+        expect(thickness, inInclusiveRange(7, 10));
+        final marks = _cardText('201-15', '낙상의심');
+        expect(marks, findsNWidgets(8));
+        final centers = [
+          for (var i = 0; i < 8; i++) tester.getCenter(marks.at(i)),
+        ];
+        expect(centers.where((p) => p.dy < rect.top + thickness), hasLength(3));
+        expect(
+          centers.where((p) => p.dy > rect.bottom - thickness),
+          hasLength(3),
+        );
+        expect(
+          centers.where((p) => p.dx < rect.left + thickness),
+          hasLength(1),
+        );
+        expect(
+          centers.where((p) => p.dx > rect.right - thickness),
+          hasLength(1),
+        );
+        expect(tester.takeException(), isNull);
+      }
+
+      checkFall();
+      if (size.width == 1920) {
+        expect(side('201-15').width, greaterThanOrEqualTo(8));
+      }
+      await tester.sendKeyEvent(LogicalKeyboardKey.f11);
+      await tester.pumpAndSettle();
+      if (size.width == 1920) {
+        expect(bedRect(16).bottom, lessThanOrEqualTo(size.height));
+        expect(bedRect(16).top, greaterThan(bedRect(12).bottom));
+      }
+      if (find.text('201-15호').evaluate().isEmpty) {
+        await _tap(tester, find.byTooltip('다음 페이지'));
+      }
+      checkFall();
+      await tester.tapAt(tester.getCenter(_cardText('201-15', '낙상의심').first));
+      await tester.pumpAndSettle();
+      expect(find.text('201-15 · 호실 설정'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+    });
+  }
 
   testWidgets('Automatic rotation uses three rows and never mixes floors', (
     tester,
@@ -613,9 +739,9 @@ void main() {
         final label = within(bed, find.text(metric));
         final decorations = find.ancestor(
           of: label,
-          matching: within(bed, find.byType(DecoratedBox)),
+          matching: within(bed, find.byType(Ink)),
         );
-        return (tester.widget<DecoratedBox>(decorations.first).decoration
+        return (tester.widget<Ink>(decorations.first).decoration
                 as BoxDecoration)
             .color;
       }
@@ -623,9 +749,10 @@ void main() {
       expect(within('201-4', find.text('부재')), findsOneWidget);
       expect(within('201-4', find.text('예시 환자 4')), findsOneWidget);
       expect(within('201-4', find.text('—')), findsNWidgets(2));
-      expect(within('201-4', find.text('낙상 미측정')), findsOneWidget);
+      expect(find.text('낙상 미측정'), findsNothing);
+      expect(find.text('낙상 없음'), findsNothing);
       expect(within('201-4', find.text('111')), findsNothing);
-      expect(within('201-2', find.text('빈 공간')), findsOneWidget);
+      expect(within('201-2', find.text('미배정')), findsOneWidget);
       expect(within('201-2', find.text('환자 미등록')), findsOneWidget);
       expect(within('201-6', find.text('측정 대기')), findsOneWidget);
       expect(tileColor('201-4', '심박'), const Color(0xFFF5F7FB));
@@ -712,7 +839,11 @@ void main() {
     await tester.pump(kRotationTick * 3);
     await tester.pumpAndSettle();
     expect(find.text('201-15호'), findsOneWidget);
-    await _tap(tester, find.text('201-15호'));
+    expect(
+      tester.widget<Text>(find.text('201-15호')).style!.color,
+      Colors.white,
+    );
+    await _tap(tester, _cardText('201-15', 'RPM'));
     expect(find.text('201-15 · 베드 통계'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
   });
@@ -854,7 +985,7 @@ void main() {
       );
       await _tap(tester, find.text('2층'));
       await _tap(tester, find.byTooltip('다음 페이지'));
-      await _tap(tester, find.byTooltip('202-3 호실 설정'));
+      await _tap(tester, find.text('202-3호'));
       expect(find.text('202-3 · 호실 설정'), findsOneWidget);
       await tester.pumpWidget(const SizedBox());
     },
@@ -1201,6 +1332,9 @@ void main() {
     },
   );
 }
+
+Finder _cardText(String bed, String text) =>
+    find.descendant(of: find.byKey(ValueKey(bed)), matching: find.text(text));
 
 Finder _bedSettingField(String label) => find.descendant(
   of: find.byWidgetPredicate(

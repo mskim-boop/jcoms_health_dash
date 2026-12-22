@@ -687,7 +687,6 @@ class _StatusFilterChip extends StatelessWidget {
 const _cardInk = AppColors.textPrimary;
 const _cardMuted = AppColors.textSecondary;
 const _roomInk = AppColors.brandInk;
-const _roomTint = AppColors.tintSurface;
 const _neutralTile = AppColors.subtleSurface;
 const _cautionTile = AppColors.watchSurface;
 const _dangerTile = AppColors.riskSurface;
@@ -716,239 +715,282 @@ class _BedCard extends StatelessWidget {
           ((constraints.maxHeight - _minCardHeight) /
                   (_maxCardHeight - _minCardHeight))
               .clamp(0.0, 1.0);
-      return _buildCard(density, constraints.maxWidth >= 390);
+      return _buildCard(density, constraints.maxWidth);
     },
   );
 
-  Widget _buildCard(double density, bool inlineIdentity) {
+  String get _room => '${data.bed.label}호';
+  bool get _suspected =>
+      data.status == BedCondition.danger && data.fall == VitalLevel.red;
+  String get _statusLabel => switch (data.status) {
+    BedCondition.danger when _suspected => '낙상 의심',
+    BedCondition.caution when data.fall == VitalLevel.orange => '낙상 주의',
+    _ => data.status.label,
+  };
+
+  Widget _buildCard(double density, double width) {
     double size(double compact, double full) =>
         _cardSize(compact, full, density);
     final bed = data.bed;
     final status = data.status;
-    final statusLabel = status == BedCondition.vacant ? '빈 공간' : status.label;
-    final statusIcon = switch (status) {
-      BedCondition.danger || BedCondition.caution => 'alert',
-      BedCondition.normal => 'check',
-      _ => 'empty',
+    final border = switch (status) {
+      BedCondition.danger when _suspected => BorderSide(
+        color: AppColors.statusRed,
+        width: size(7, 10),
+      ),
+      BedCondition.danger => BorderSide(color: status.border, width: 3),
+      BedCondition.caution => BorderSide(color: status.border, width: 2),
+      _ => const BorderSide(color: AppColors.cardBorder, width: 1.5),
     };
-    final edgeWidth = switch (status) {
-      BedCondition.danger => 3.0,
-      BedCondition.caution => 2.0,
-      _ => 1.0,
-    };
-    final patientName = bed.isVacant ? '환자 미등록' : bed.name;
+    final patient = bed.isVacant ? '환자 미등록' : '${bed.name} 어르신';
+    return Semantics(
+      container: true,
+      button: true,
+      label: '$_room 설정',
+      value: '$patient, $_statusLabel',
+      onTap: onSettingsTap,
+      child: Material(
+        color: AppColors.cardBg,
+        clipBehavior: Clip.antiAlias,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(size(14, 19)),
+          side: border,
+        ),
+        // Paint the border behind the repeated warning marks.
+        borderOnForeground: false,
+        child: InkWell(
+          onTap: onSettingsTap,
+          excludeFromSemantics: true,
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              Padding(
+                padding: EdgeInsets.symmetric(
+                  horizontal: size(13, 18),
+                  vertical: size(8, 13),
+                ),
+                child: Column(
+                  children: [
+                    SizedBox(
+                      height: size(31, 43),
+                      child: ExcludeSemantics(child: _header(density, width)),
+                    ),
+                    SizedBox(height: size(3, 6)),
+                    Expanded(child: _vitals(density)),
+                  ],
+                ),
+              ),
+              if (_suspected) _FallMarks(thickness: border.width),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _vitals(double density) => Row(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      Expanded(
+        child: _VitalTile(
+          room: _room,
+          label: '심박',
+          icon: 'heart',
+          value: data.present ? formatBedReading(data.row!.heart) : '—',
+          unit: 'BPM',
+          level: data.heart,
+          density: density,
+          onTap: onStatisticsTap,
+        ),
+      ),
+      SizedBox(width: _cardSize(8, 15, density)),
+      Expanded(
+        child: _VitalTile(
+          room: _room,
+          label: '호흡',
+          icon: 'breath',
+          value: data.present ? formatBedReading(data.row!.resp) : '—',
+          unit: 'RPM',
+          level: data.breath,
+          density: density,
+          onTap: onStatisticsTap,
+        ),
+      ),
+    ],
+  );
+
+  Widget _header(double density, double width) {
+    double size(double compact, double full) =>
+        _cardSize(compact, full, density);
+    final bed = data.bed;
     final demographics = [
       bed.gender,
       bed.age,
     ].where((value) => value.trim().isNotEmpty && value != '-').join(' / ');
     final name = Text(
-      patientName,
+      bed.isVacant ? '환자 미등록' : bed.name,
       maxLines: 1,
       overflow: TextOverflow.ellipsis,
       style: TextStyle(
-        color: _cardInk,
-        fontSize: inlineIdentity ? 16 : size(16, 20),
+        color: bed.isVacant ? _cardMuted : _cardInk,
+        fontSize: size(17, 23),
         fontWeight: FontWeight.w700,
-        height: 1.15,
+        height: 1.2,
       ),
     );
-    final (fall, fallColor, fallBackground) = switch (data.fall) {
-      VitalLevel.red => ('낙상 의심', AppColors.statusRed, _dangerTile),
-      VitalLevel.orange => ('낙상 주의', AppColors.statusOrange, _cautionTile),
-      VitalLevel.green => ('낙상 없음', _cardMuted, Colors.transparent),
-      _ => ('낙상 미측정', _cardMuted, Colors.transparent),
+    final status = data.status;
+    final icon = switch (status) {
+      BedCondition.danger ||
+      BedCondition.caution => Icons.warning_amber_rounded,
+      BedCondition.normal => Icons.check_circle_outline_rounded,
+      BedCondition.absent => Icons.remove_circle_outline_rounded,
+      BedCondition.pending => Icons.schedule_rounded,
+      BedCondition.vacant => Icons.bed_outlined,
     };
-    final roomLabel = '${bed.label}호';
-
-    final nameLabel = bed.isVacant || demographics.isEmpty
-        ? name
-        : Tooltip(message: demographics, child: name);
-    final statusBadge = FittedBox(
-      fit: BoxFit.scaleDown,
-      alignment: Alignment.centerRight,
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          color: status.tint,
-          borderRadius: const BorderRadius.all(AppSpace.r8),
-        ),
-        child: SizedBox(
-          height: size(21, 30),
-          child: Padding(
-            padding: EdgeInsets.symmetric(horizontal: size(5, 12)),
+    final ink = _suspected ? Colors.white : status.color;
+    return Row(
+      children: [
+        Expanded(
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
             child: Row(
               mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.baseline,
+              textBaseline: TextBaseline.alphabetic,
               children: [
-                _CardIcon(statusIcon, size(13, 16), status.color),
-                const SizedBox(width: AppSpace.x4),
-                Text(
-                  statusLabel,
-                  style: AppType.caption.copyWith(color: status.color),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-    final roomButton = Tooltip(
-      message: '${bed.label} 베드 통계',
-      child: TextButton(
-        onPressed: onStatisticsTap,
-        style: TextButton.styleFrom(
-          foregroundColor: located ? Colors.white : _roomInk,
-          backgroundColor: located ? _roomInk : _roomTint,
-          minimumSize: Size(0, size(30, 44)),
-          padding: EdgeInsets.symmetric(horizontal: size(6, 10)),
-          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-          visualDensity: VisualDensity.standard,
-        ),
-        child: FittedBox(
-          fit: BoxFit.scaleDown,
-          alignment: Alignment.centerLeft,
-          child: Text(
-            roomLabel,
-            style: TextStyle(
-              fontSize: size(20, 30),
-              fontWeight: FontWeight.w800,
-              fontFeatures: _tabular,
-              height: 1.12,
-            ),
-          ),
-        ),
-      ),
-    );
-    final settings = IconButton(
-      tooltip: '${bed.label} 호실 설정',
-      onPressed: onSettingsTap,
-      style: IconButton.styleFrom(
-        backgroundColor: _neutralTile,
-        fixedSize: Size.square(size(30, 40)),
-        minimumSize: Size.square(size(30, 40)),
-        padding: EdgeInsets.zero,
-        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-        visualDensity: VisualDensity.standard,
-      ),
-      icon: _CardIcon('settings', size(18, 20), _cardMuted),
-    );
-
-    return Material(
-      color: status == BedCondition.danger
-          ? AppColors.riskSurface
-          : AppColors.cardBg,
-      clipBehavior: Clip.antiAlias,
-      shape: RoundedRectangleBorder(
-        borderRadius: const BorderRadius.all(AppSpace.r12),
-        side: BorderSide(color: status.border, width: edgeWidth),
-      ),
-      child: Padding(
-        padding: EdgeInsets.fromLTRB(
-          size(7, 12),
-          size(4, 8),
-          size(7, 12),
-          size(4, 8),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            SizedBox(
-              height: size(30, 44),
-              child: Row(
-                children: [
-                  if (inlineIdentity)
-                    roomButton
-                  else
-                    Flexible(child: roomButton),
-                  const SizedBox(width: AppSpace.x8),
-                  if (inlineIdentity) ...[
-                    Expanded(child: nameLabel),
-                    const SizedBox(width: AppSpace.x8),
-                    statusBadge,
-                    const SizedBox(width: AppSpace.x8),
-                  ] else ...[
-                    // Narrow cards: the status sits beside the gear, not under it.
-                    const Spacer(),
-                    Flexible(child: statusBadge),
-                    const SizedBox(width: AppSpace.x8),
-                  ],
-                  settings,
-                ],
-              ),
-            ),
-            SizedBox(height: size(2, 8)),
-            if (!inlineIdentity)
-              SizedBox(
-                height: size(19, 23),
-                child: Align(alignment: Alignment.centerLeft, child: nameLabel),
-              ),
-            SizedBox(height: size(3, 7)),
-            Expanded(
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Expanded(
-                    child: _VitalTile(
-                      label: '심박',
-                      icon: 'heart',
-                      value: data.present
-                          ? formatBedReading(data.row!.heart)
-                          : '—',
-                      unit: 'BPM',
-                      level: data.heart,
-                      density: density,
-                    ),
-                  ),
-                  SizedBox(width: size(5, 8)),
-                  Expanded(
-                    child: _VitalTile(
-                      label: '호흡',
-                      icon: 'breath',
-                      value: data.present
-                          ? formatBedReading(data.row!.resp)
-                          : '—',
-                      unit: 'RPM',
-                      level: data.breath,
-                      density: density,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            SizedBox(height: size(2, 5)),
-            SizedBox(
-              height: size(17, 21),
-              child: Align(
-                alignment: Alignment.centerLeft,
-                child: DecoratedBox(
+                DecoratedBox(
                   decoration: BoxDecoration(
-                    color: fallBackground,
-                    borderRadius: BorderRadius.circular(size(5, 8)),
+                    color: located ? _roomInk : Colors.transparent,
+                    borderRadius: const BorderRadius.all(AppSpace.r8),
                   ),
                   child: Padding(
-                    padding: EdgeInsets.symmetric(horizontal: size(2, 2)),
-                    child: FittedBox(
-                      fit: BoxFit.scaleDown,
-                      alignment: Alignment.centerLeft,
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          _CardIcon('fall', size(14, 16), fallColor),
-                          SizedBox(width: size(4, 6)),
-                          Text(
-                            fall,
-                            style: TextStyle(
-                              color: fallColor,
-                              fontSize: size(13, 16),
-                              fontWeight: FontWeight.w700,
-                              height: 1.1,
-                            ),
-                          ),
-                        ],
+                    padding: EdgeInsets.symmetric(
+                      horizontal: located ? 5 : 0,
+                      vertical: 2,
+                    ),
+                    child: Text(
+                      _room,
+                      style: TextStyle(
+                        color: located ? Colors.white : _roomInk,
+                        fontSize: size(20, 28),
+                        fontWeight: FontWeight.w800,
+                        fontFeatures: _tabular,
+                        height: 1.15,
                       ),
                     ),
                   ),
                 ),
+                SizedBox(width: size(6, 10)),
+                ConstrainedBox(
+                  constraints: BoxConstraints(maxWidth: size(87, 126)),
+                  child: bed.isVacant || demographics.isEmpty
+                      ? name
+                      : Tooltip(message: demographics, child: name),
+                ),
+                if (!bed.isVacant) ...[
+                  const SizedBox(width: 4),
+                  Text(
+                    '어르신',
+                    style: TextStyle(
+                      color: _cardInk,
+                      fontSize: size(12, 16),
+                      fontWeight: FontWeight.w700,
+                      height: 1.2,
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+        SizedBox(width: size(5, 8)),
+        ConstrainedBox(
+          constraints: BoxConstraints(maxWidth: width * 0.34),
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                color: _suspected ? AppColors.statusRed : status.tint,
+                borderRadius: BorderRadius.circular(size(12, 16)),
+              ),
+              child: SizedBox(
+                height: size(31, 43),
+                child: Padding(
+                  padding: EdgeInsets.symmetric(horizontal: size(10, 15)),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(icon, color: ink, size: size(16, 22)),
+                      SizedBox(width: size(4, 6)),
+                      Text(
+                        _statusLabel,
+                        style: TextStyle(
+                          color: ink,
+                          fontSize: size(15, 21),
+                          fontWeight: FontWeight.w800,
+                          height: 1.15,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
               ),
             ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// The badge announces the warning once. The frame is purely decorative.
+class _FallMarks extends StatelessWidget {
+  const _FallMarks({required this.thickness});
+
+  final double thickness;
+
+  @override
+  Widget build(BuildContext context) {
+    final mark = FittedBox(
+      fit: BoxFit.scaleDown,
+      child: Text(
+        '낙상의심',
+        style: TextStyle(
+          color: Colors.yellow.shade100,
+          fontSize: thickness * 0.85,
+          fontWeight: FontWeight.w800,
+          height: 1,
+        ),
+      ),
+    );
+    return IgnorePointer(
+      child: ExcludeSemantics(
+        child: Stack(
+          children: [
+            for (final top in [true, false])
+              Positioned(
+                top: top ? 0 : null,
+                bottom: top ? null : 0,
+                left: thickness,
+                right: thickness,
+                height: thickness,
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                  children: [for (var i = 0; i < 3; i++) Flexible(child: mark)],
+                ),
+              ),
+            for (final left in [true, false])
+              Positioned(
+                left: left ? 0 : null,
+                right: left ? null : 0,
+                width: thickness,
+                top: thickness,
+                bottom: thickness,
+                child: Center(
+                  child: RotatedBox(quarterTurns: left ? 3 : 1, child: mark),
+                ),
+              ),
           ],
         ),
       ),
@@ -958,6 +1000,8 @@ class _BedCard extends StatelessWidget {
 
 class _VitalTile extends StatelessWidget {
   const _VitalTile({
+    required this.room,
+    required this.onTap,
     required this.label,
     required this.icon,
     required this.value,
@@ -966,6 +1010,8 @@ class _VitalTile extends StatelessWidget {
     required this.density,
   });
 
+  final String room;
+  final VoidCallback onTap;
   final String label;
   final String icon;
   final String value;
@@ -991,81 +1037,101 @@ class _VitalTile extends StatelessWidget {
       VitalLevel.orange => _cautionTile,
       _ => _neutralTile,
     };
-    return Semantics(
-      label: '$metricLabel ${value == '—' ? '미측정' : '$value $unit'}',
-      excludeSemantics: true,
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          color: background,
-          borderRadius: BorderRadius.circular(size(4, 9)),
-        ),
-        child: Padding(
-          padding: EdgeInsets.fromLTRB(
-            size(5, 12),
-            size(2, 8),
-            size(4, 9),
-            size(2, 6),
+    final iconSize = size(23, 32);
+    final offset = iconSize / 2;
+    final radius = BorderRadius.circular(size(10, 14));
+    final reading = Row(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.baseline,
+      textBaseline: TextBaseline.alphabetic,
+      children: [
+        Text(
+          value,
+          style: AppType.metric.copyWith(
+            color: ink,
+            fontSize: size(30, 42),
+            height: 1.1,
           ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              SizedBox(
-                height: size(14, 18),
-                child: FittedBox(
-                  fit: BoxFit.scaleDown,
-                  alignment: Alignment.centerLeft,
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      _CardIcon(icon, size(14, 18), ink),
-                      SizedBox(width: size(3, 5)),
-                      Text(
-                        metricLabel,
-                        style: TextStyle(
-                          color: ink,
-                          fontSize: size(13, 16),
-                          fontWeight: FontWeight.w700,
-                          height: 1.1,
-                        ),
-                      ),
-                    ],
-                  ),
+        ),
+        SizedBox(width: size(4, 7)),
+        Text(
+          unit,
+          style: TextStyle(
+            color: _cardInk,
+            fontSize: size(12, 16),
+            fontWeight: FontWeight.w700,
+            height: 1.1,
+          ),
+        ),
+      ],
+    );
+    final content = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Padding(
+          padding: EdgeInsets.only(left: offset),
+          child: SizedBox(
+            height: size(15, 19),
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(
+                metricLabel,
+                style: TextStyle(
+                  color: level.alertText.isEmpty ? _cardMuted : ink,
+                  fontSize: size(13, 16),
+                  fontWeight: FontWeight.w700,
+                  height: 1.1,
                 ),
               ),
-              Expanded(
-                child: Align(
-                  alignment: Alignment.bottomLeft,
-                  child: FittedBox(
-                    fit: BoxFit.scaleDown,
-                    alignment: Alignment.bottomLeft,
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.baseline,
-                      textBaseline: TextBaseline.alphabetic,
-                      children: [
-                        Text(
-                          value,
-                          style: TextStyle(
-                            color: ink,
-                            fontSize: size(23, AppType.metric.fontSize!),
-                            fontWeight: FontWeight.w800,
-                            fontFeatures: _tabular,
-                            height: 1.12,
-                          ),
-                        ),
-                        SizedBox(width: size(2, 4)),
-                        Text(
-                          unit,
-                          style: TextStyle(
-                            color: _cardMuted,
-                            fontSize: size(10, 13),
-                            fontWeight: FontWeight.w700,
-                            height: 1.1,
-                          ),
-                        ),
-                      ],
-                    ),
+            ),
+          ),
+        ),
+        Expanded(
+          child: Center(
+            child: FittedBox(fit: BoxFit.scaleDown, child: reading),
+          ),
+        ),
+      ],
+    );
+    return Semantics(
+      container: true,
+      button: true,
+      label: '$room 기록',
+      value: '$metricLabel ${value == '—' ? '미측정' : '$value $unit'}',
+      onTap: onTap,
+      child: InkWell(
+        onTap: onTap,
+        excludeFromSemantics: true,
+        borderRadius: radius,
+        child: ExcludeSemantics(
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              Padding(
+                padding: EdgeInsets.only(left: offset, top: offset * 0.65),
+                child: Ink(
+                  decoration: BoxDecoration(
+                    color: background,
+                    borderRadius: radius,
                   ),
+                  padding: EdgeInsets.fromLTRB(
+                    size(5, 8),
+                    size(3, 5),
+                    size(5, 8),
+                    size(4, 6),
+                  ),
+                  child: content,
+                ),
+              ),
+              Align(
+                alignment: Alignment.topLeft,
+                child: Image.asset(
+                  'assets/icons/dashboard_$icon.png',
+                  width: iconSize,
+                  height: iconSize,
+                  color: icon == 'heart'
+                      ? AppColors.riskBorder
+                      : AppColors.floorBtnSelected,
                 ),
               ),
             ],
@@ -1074,21 +1140,4 @@ class _VitalTile extends StatelessWidget {
       ),
     );
   }
-}
-
-class _CardIcon extends StatelessWidget {
-  const _CardIcon(this.asset, this.size, [this.color = _cardInk]);
-
-  final String asset;
-  final double size;
-  final Color color;
-
-  @override
-  Widget build(BuildContext context) => Image.asset(
-    'assets/icons/dashboard_$asset.png',
-    width: size,
-    height: size,
-    color: color,
-    excludeFromSemantics: true,
-  );
 }
