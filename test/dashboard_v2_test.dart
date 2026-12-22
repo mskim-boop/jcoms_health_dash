@@ -491,14 +491,12 @@ void main() {
       expect(_cardText('201-1', '정상'), findsOneWidget);
       expect(_cardText('201-3', '위험'), findsOneWidget);
       expect(_cardText('201-5', '주의'), findsOneWidget);
-      expect(
-        side('201-3'),
-        const BorderSide(color: AppColors.riskBorder, width: 3),
-      );
-      expect(
-        side('201-5'),
-        const BorderSide(color: AppColors.watchBorder, width: 2),
-      );
+      expect(side('201-1').color, AppColors.cardBorder);
+      expect(side('201-1').width, inInclusiveRange(2, 2.5));
+      expect(side('201-3').color, AppColors.riskBorder);
+      expect(side('201-3').width, inInclusiveRange(4, 5));
+      expect(side('201-5').color, AppColors.watchBorder);
+      expect(side('201-5').width, inInclusiveRange(3, 4));
       expect(find.text('낙상의심'), findsNothing);
       await _tap(tester, find.byTooltip('다음 페이지'));
 
@@ -509,7 +507,15 @@ void main() {
         expect(tester.widget<Text>(badge).style!.color, Colors.white);
         expect(side('201-15').color, AppColors.statusRed);
         final thickness = side('201-15').width;
-        expect(thickness, inInclusiveRange(7, 10));
+        expect(thickness, inInclusiveRange(12, 16));
+        final tiles = find.descendant(of: bed, matching: find.byType(Ink));
+        expect(tiles, findsNWidgets(2));
+        for (var i = 0; i < 2; i++) {
+          expect(
+            tester.getRect(tiles.at(i)).bottom,
+            lessThanOrEqualTo(rect.bottom - thickness),
+          );
+        }
         final marks = _cardText('201-15', '낙상의심');
         expect(marks, findsNWidgets(8));
         final centers = [
@@ -532,9 +538,8 @@ void main() {
       }
 
       checkFall();
-      if (size.width == 1920) {
-        expect(side('201-15').width, greaterThanOrEqualTo(8));
-      }
+      if (size.width == 1366) expect(side('201-15').width, 12);
+      if (size.width == 1920) expect(side('201-15').width, 16);
       await tester.sendKeyEvent(LogicalKeyboardKey.f11);
       await tester.pumpAndSettle();
       if (size.width == 1920) {

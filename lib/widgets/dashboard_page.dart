@@ -767,7 +767,8 @@ class _BedCard extends StatelessWidget {
               Padding(
                 padding: EdgeInsets.symmetric(
                   horizontal: size(13, 18),
-                  vertical: size(8, 13),
+                  // 낙상 의심 문구 위로 배지와 측정값 배경이 겹치지 않게 한다.
+                  vertical: _suspected ? border.width + 1 : size(8, 13),
                 ),
                 child: Column(
                   children: [
