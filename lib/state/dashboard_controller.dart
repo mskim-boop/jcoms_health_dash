@@ -250,6 +250,10 @@ class DashboardController extends ChangeNotifier {
 
   Future<EngineInfo?> engineStatus() => _liveHub.engineStatus();
 
+  Future<int?> fallLevel() => _liveHub.fallLevel();
+
+  Future<int> setFallLevel(int level) => _liveHub.setFallLevel(level);
+
   Future<EngineInfo> setEngineAuto(bool auto) => _liveHub.setEngineAuto(auto);
 
   Future<void> checkEngine() => _liveHub.checkEngine();
@@ -706,11 +710,8 @@ class DashboardController extends ChangeNotifier {
   Future<void> saveAssignment(Bed input) =>
       _queueSave(() => _saveAssignment(input));
 
-  Future<void> saveSettings(MonitorSettings next) => _queueSave(() async {
+  RoomLayout validateSettings(MonitorSettings next) {
     if (assignmentLoadError case final String error) throw StateError(error);
-    // The toolbar manages the local window preference independently of the
-    // settings dialog, which may have been opened before a keyboard toggle.
-    next = next.copyWith(fullscreen: _settings.fullscreen);
     final layout = _resolveLayout(next);
     for (final bed in _beds.values) {
       if (bed.isVacant || (layout[bed.room]?.contains(bed.bedNo) ?? false)) {
@@ -720,6 +721,14 @@ class DashboardController extends ChangeNotifier {
         '${bed.label} 침상에 환자가 배정되어 있습니다. 호실 설정에서 배정을 해제한 뒤 줄여 주세요.',
       );
     }
+    return layout;
+  }
+
+  Future<void> saveSettings(MonitorSettings next) => _queueSave(() async {
+    // The toolbar manages the local window preference independently of the
+    // settings dialog, which may have been opened before a keyboard toggle.
+    next = next.copyWith(fullscreen: _settings.fullscreen);
+    final layout = validateSettings(next);
     if (!_sourceInjected &&
         (next.hubUrl != _settings.hubUrl ||
             next.hubAccessCode != _settings.hubAccessCode)) {

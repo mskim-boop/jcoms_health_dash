@@ -143,8 +143,8 @@ enum _Section {
   ),
   alert(
     '경보 기준',
-    '심박·호흡 범위',
-    '저장하면 모든 층의 카드, 처리할 알림과 알림 이력을 이 범위로 판정합니다.',
+    '심박·호흡 범위 및 낙상 민감도',
+    '심박·호흡 범위는 모든 층의 카드와 알림, 알림 이력에 적용합니다. 낙상 민감도는 허브 전체에 적용합니다.',
     Icons.monitor_heart_outlined,
   ),
   hub('허브 연결', '실시간 데이터 연결', '대시보드의 데이터 출처와 허브 접속 정보를 설정합니다.', Icons.sensors),
@@ -234,6 +234,11 @@ class _GlobalSettingsState extends State<_GlobalSettings> {
       .floor;
   bool _saving = false;
   String? _error;
+  int? _initialFallLevel;
+  int? _fallLevel;
+  String? _fallMessage;
+  bool _fallLoadFailed = false;
+  bool get _fallDirty => _fallLevel != _initialFallLevel;
   late bool _live = _initial.hubUrl != null;
   late bool _autoUpdate = _initial.autoUpdate;
   late HeartCorrection _heartCorrection = _initial.heartCorrection;
@@ -274,6 +279,34 @@ class _GlobalSettingsState extends State<_GlobalSettings> {
     super.initState();
     _firmwareActivity.addListener(_updateActivityChanged);
     _engineActivity.addListener(_updateActivityChanged);
+    if (_initial.hubUrl == null) {
+      _fallMessage = '낙상 민감도 설정은 실시간 허브 연결이 필요합니다.';
+    } else {
+      _loadFallLevel();
+    }
+  }
+
+  Future<void> _loadFallLevel() async {
+    setState(() {
+      _fallMessage = '허브의 낙상 민감도를 확인 중입니다.';
+      _fallLoadFailed = false;
+    });
+    try {
+      final level = await widget.controller.fallLevel();
+      if (!mounted) return;
+      setState(() {
+        _initialFallLevel = _fallLevel = level;
+        _fallMessage = level == null
+            ? '이 허브는 낙상 민감도를 지원하지 않습니다 (허브 업데이트 필요)'
+            : null;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _fallMessage = '허브의 낙상 민감도를 확인하지 못했습니다.';
+        _fallLoadFailed = true;
+      });
+    }
   }
 
   void _updateActivityChanged() {
@@ -335,7 +368,8 @@ class _GlobalSettingsState extends State<_GlobalSettings> {
       _Section.hospital,
     if (!listEquals(_range(0)?.boundaries, _initial.heart.boundaries) ||
         !listEquals(_range(1)?.boundaries, _initial.breath.boundaries) ||
-        _heartCorrection != _initial.heartCorrection)
+        _heartCorrection != _initial.heartCorrection ||
+        _fallDirty)
       _Section.alert,
     if (_hubChanged) _Section.hub,
     if (_autoUpdate != _initial.autoUpdate) _Section.update,
@@ -383,6 +417,13 @@ class _GlobalSettingsState extends State<_GlobalSettings> {
       );
       return;
     }
+    if (_hubChanged && _fallDirty) {
+      _showError(
+        _Section.alert,
+        '낙상 민감도는 현재 연결된 허브의 설정입니다. 허브 연결 변경 또는 낙상 민감도 변경을 먼저 저장해 주세요.',
+      );
+      return;
+    }
     final overrides = {...widget.controller.settings.floorOverrides};
     for (final f in _floors.values.where((f) => f.hasChanges)) {
       try {
@@ -397,19 +438,38 @@ class _GlobalSettingsState extends State<_GlobalSettings> {
       _error = null;
     });
     try {
-      await widget.controller.saveSettings(
-        MonitorSettings(
-          heart: heart,
-          heartCorrection: _heartCorrection,
-          breath: breath,
-          floorOverrides: overrides,
-          hubUrl: hub,
-          hubAccessCode: code,
-          hospitalName: hospital,
-          layoutPresets: widget.controller.settings.layoutPresets,
-          autoUpdate: _autoUpdate,
-        ),
+      final next = MonitorSettings(
+        heart: heart,
+        heartCorrection: _heartCorrection,
+        breath: breath,
+        floorOverrides: overrides,
+        hubUrl: hub,
+        hubAccessCode: code,
+        hospitalName: hospital,
+        layoutPresets: widget.controller.settings.layoutPresets,
+        autoUpdate: _autoUpdate,
       );
+      if (_fallDirty) {
+        // Check local settings before applying a change to the shared hub.
+        widget.controller.validateSettings(next);
+        try {
+          final saved = await widget.controller.setFallLevel(_fallLevel!);
+          // If another settings write fails, a retry need not POST again.
+          _initialFallLevel = saved;
+        } catch (e) {
+          if (mounted) {
+            setState(() => _saving = false);
+            _showError(
+              _Section.alert,
+              e is StateError
+                  ? e.message
+                  : '낙상 민감도를 저장하지 못했습니다. 허브 연결을 확인해 주세요.',
+            );
+          }
+          return;
+        }
+      }
+      await widget.controller.saveSettings(next);
       if (mounted) Navigator.of(context).pop(true);
     } catch (e) {
       if (mounted) {
@@ -506,7 +566,7 @@ class _GlobalSettingsState extends State<_GlobalSettings> {
             clipBehavior: Clip.antiAlias,
             child: SizedBox(
               width: 1100,
-              height: 760,
+              height: 960,
               child: Column(
                 children: [
                   _header(locked),
@@ -949,6 +1009,8 @@ class _GlobalSettingsState extends State<_GlobalSettings> {
       _heartCorrectionCard(),
       const SizedBox(height: AppSpace.x12),
       _rangeCard(1, '호흡', 'RPM', Icons.air),
+      const SizedBox(height: AppSpace.x12),
+      _fallLevelCard(),
     ]),
     _Section.hub => _page([
       _connectionCard(),
@@ -1461,6 +1523,111 @@ class _GlobalSettingsState extends State<_GlobalSettings> {
               AppColors.statusGreen,
             ),
           ],
+        ],
+      ),
+    );
+  }
+
+  Widget _fallLevelCard() {
+    const options = [
+      ('1단계 · 기본', '검증된 낙상 감지 (권장)'),
+      ('2단계 · 빠르게', '감지 시간을 절반으로 줄임 (약 4초 빠름, 오알람 조금 증가)'),
+      ('3단계 · 매우 빠르게', '침대 옆 바닥 반사가 1초 보이면 낙상 (오알람 많음)'),
+      ('4단계 · 시연용', '침대 가장자리에 누워도 낙상 알림 (수면 중 오알람 매우 많음)'),
+    ];
+    final enabled = _fallLevel != null && !_saving;
+    return _Panel(
+      padding: const EdgeInsets.symmetric(
+        horizontal: AppSpace.x16,
+        vertical: AppSpace.x8,
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Row(
+            children: [
+              Icon(
+                Icons.warning_amber_rounded,
+                color: AppColors.floorBtnSelected,
+              ),
+              SizedBox(width: AppSpace.x8),
+              Text('낙상 민감도', style: AppType.strong),
+              SizedBox(width: AppSpace.x12),
+              Text('현재 허브 전체 침대에 적용', style: _quiet),
+            ],
+          ),
+          const SizedBox(height: AppSpace.x4),
+          if (_fallMessage != null)
+            Row(
+              children: [
+                Expanded(child: Text(_fallMessage!, style: _quiet)),
+                if (_fallLoadFailed)
+                  TextButton(
+                    onPressed: _saving ? null : _loadFallLevel,
+                    child: const Text('다시 확인'),
+                  ),
+              ],
+            ),
+          RadioGroup<int>(
+            groupValue: _fallLevel,
+            onChanged: (level) {
+              if (enabled && level != null) {
+                _change(() => _fallLevel = level);
+              }
+            },
+            child: Column(
+              children: [
+                for (var i = 0; i < options.length; i++)
+                  RadioListTile<int>(
+                    key: ValueKey('fall-level-${i + 1}'),
+                    value: i + 1,
+                    enabled: enabled,
+                    dense: true,
+                    contentPadding: const EdgeInsets.symmetric(
+                      horizontal: AppSpace.x4,
+                    ),
+                    minTileHeight: 34,
+                    selected: _fallLevel == i + 1,
+                    selectedTileColor: AppColors.tintSurface,
+                    shape: AppSpace.controlShape,
+                    materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    horizontalTitleGap: AppSpace.x8,
+                    title: Row(
+                      children: [
+                        SizedBox(
+                          width: 138,
+                          child: Text(
+                            options[i].$1,
+                            style: const TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                        Expanded(
+                          child: Text(
+                            options[i].$2,
+                            style: const TextStyle(fontSize: 13),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          if ((_fallLevel ?? 0) >= 3)
+            const Padding(
+              padding: EdgeInsets.only(top: AppSpace.x4),
+              child: Text(
+                '시연·시험용입니다. 실제 병동에서는 1단계를 사용하세요.',
+                style: TextStyle(
+                  color: AppColors.statusOrange,
+                  fontSize: 14,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
         ],
       ),
     );
