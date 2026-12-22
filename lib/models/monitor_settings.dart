@@ -115,6 +115,7 @@ class MonitorSettings {
     String hospitalName = defaultHospitalName,
     List<LayoutPreset> layoutPresets = const [],
     this.autoUpdate = true,
+    this.fullscreen = false,
   }) : hubAccessCode = (hubAccessCode?.trim().isEmpty ?? true)
            ? null
            : hubAccessCode!.trim(),
@@ -196,6 +197,9 @@ class MonitorSettings {
   /// a 60 s countdown that staff can postpone. Off: only the update button.
   final bool autoUpdate;
 
+  /// Keep the dashboard's window mode on this PC across restarts.
+  final bool fullscreen;
+
   static bool isValidHubUrl(String value) {
     final uri = Uri.tryParse(value);
     return uri != null &&
@@ -207,6 +211,7 @@ class MonitorSettings {
   MonitorSettings copyWith({
     Map<int, RoomLayout>? floorOverrides,
     List<LayoutPreset>? layoutPresets,
+    bool? fullscreen,
   }) => MonitorSettings(
     heart: heart,
     breath: breath,
@@ -216,6 +221,7 @@ class MonitorSettings {
     hospitalName: hospitalName,
     layoutPresets: layoutPresets ?? this.layoutPresets,
     autoUpdate: autoUpdate,
+    fullscreen: fullscreen ?? this.fullscreen,
   );
 
   Map<String, Object?> toJson() => {
@@ -231,6 +237,7 @@ class MonitorSettings {
     if (layoutPresets.isNotEmpty)
       'presets': [for (final p in layoutPresets) p.toJson()],
     if (!autoUpdate) 'autoUpdate': false,
+    if (fullscreen) 'fullscreen': true,
   };
 
   factory MonitorSettings.fromJson(Map<String, dynamic> json) {
@@ -255,6 +262,7 @@ class MonitorSettings {
           LayoutPreset.fromJson(p as Map<String, dynamic>),
       ],
       autoUpdate: json['autoUpdate'] as bool? ?? true,
+      fullscreen: json['fullscreen'] as bool? ?? false,
     );
   }
 }

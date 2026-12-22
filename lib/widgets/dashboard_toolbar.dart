@@ -1,11 +1,29 @@
 import 'dart:async';
 
+// Keep the same Material components as the dashboard.
+// ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 
 import '../state/dashboard_controller.dart';
 import '../theme/app_theme.dart';
+
+Future<void> changeDashboardFullscreen(
+  BuildContext context, {
+  bool exit = false,
+}) async {
+  final controller = context.read<DashboardController>();
+  try {
+    await (exit ? controller.exitFullscreen() : controller.toggleFullscreen());
+  } catch (_) {
+    if (context.mounted) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('전체 화면 설정을 변경하지 못했습니다.')));
+    }
+  }
+}
 
 class DashboardToolbar extends StatelessWidget {
   const DashboardToolbar({
@@ -56,6 +74,9 @@ class DashboardToolbar extends StatelessWidget {
   @override
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, constraints) {
+      final fullscreen = context.select(
+        (DashboardController c) => c.settings.fullscreen,
+      );
       final compact = constraints.maxWidth < 1200;
       final controlHeight = compact ? 36.0 : 44.0;
       final controlText = compact ? AppType.caption : AppType.button;
@@ -137,6 +158,16 @@ class DashboardToolbar extends StatelessWidget {
                     onPressed: onSettings,
                     icon: const Icon(Icons.settings_outlined, size: 20),
                     label: const Text('전체 설정'),
+                    style: controlStyle,
+                  ),
+                  OutlinedButton.icon(
+                    key: const ValueKey('dashboard-fullscreen'),
+                    onPressed: () => changeDashboardFullscreen(context),
+                    icon: Icon(
+                      fullscreen ? Icons.fullscreen_exit : Icons.fullscreen,
+                      size: 20,
+                    ),
+                    label: Text(fullscreen ? '전체 화면 종료' : '전체 화면'),
                     style: controlStyle,
                   ),
                 ],

@@ -490,6 +490,111 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
+  testWidgets('Full screen button, F11 and Escape keep the dashboard usable', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(1500, 1080));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final store = _MemoryStore();
+    final applied = <bool>[];
+    final controller = DashboardController(
+      patientRepository: _PatientFixture(),
+      vitalDataService: _VitalFixture(),
+      assignmentStore: store,
+      applyFullscreen: (value) async => applied.add(value),
+    );
+    await tester.pumpWidget(RhcMonitorApp(createController: () => controller));
+    await tester.pumpAndSettle();
+
+    expect(find.text('전체 화면'), findsOneWidget);
+    expect(find.text('201-13호'), findsNothing);
+    await _tap(tester, find.text('전체 화면'));
+    expect(find.text('전체 화면 종료'), findsOneWidget);
+    expect(find.text('201-13호'), findsOneWidget);
+    expect((await store.loadSettings())!.fullscreen, isTrue);
+    await _tap(tester, find.text('전체 화면 종료'));
+    expect(find.text('전체 화면'), findsOneWidget);
+    expect(find.text('201-13호'), findsNothing);
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.f11);
+    await tester.pumpAndSettle();
+    expect(find.text('전체 화면 종료'), findsOneWidget);
+    await _tap(tester, find.text('알림'));
+    expect(find.byType(Dialog), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(controller.settings.fullscreen, isFalse);
+    expect(find.byType(Dialog), findsOneWidget);
+    await _tap(tester, find.byTooltip('닫기'));
+    expect(find.text('전체 화면'), findsOneWidget);
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.f11);
+    await tester.pumpAndSettle();
+    expect(find.text('전체 화면 종료'), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.f11);
+    await tester.pumpAndSettle();
+    expect(find.text('전체 화면'), findsOneWidget);
+    expect(applied, [true, false, true, false, true, false]);
+    expect((await store.loadSettings())!.fullscreen, isFalse);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('Remembered full screen restores the window and toolbar label', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(1500, 1080));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final store = _MemoryStore();
+    await store.saveSettings(MonitorSettings(fullscreen: true));
+    final applied = <bool>[];
+    final controller = DashboardController(
+      patientRepository: _PatientFixture(),
+      vitalDataService: _VitalFixture(),
+      assignmentStore: store,
+      applyFullscreen: (value) async => applied.add(value),
+    );
+    await tester.pumpWidget(RhcMonitorApp(createController: () => controller));
+    await tester.pumpAndSettle();
+    expect(applied, [true]);
+    expect(find.text('전체 화면 종료'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  test(
+    'Full screen preference survives disk reloads and settings saves',
+    () async {
+      final dir = await Directory.systemTemp.createTemp('incare24-fullscreen-');
+      addTearDown(() => dir.delete(recursive: true));
+      final store = AssignmentStore(directory: dir);
+      final original = _controller(store);
+      await original.init();
+      addTearDown(original.dispose);
+      expect(original.settings.fullscreen, isFalse);
+      await original.toggleFullscreen();
+      // A settings dialog opened before the toggle must preserve the mode.
+      await original.saveSettings(MonitorSettings());
+
+      final applied = <bool>[];
+      final reopened = DashboardController(
+        patientRepository: _PatientFixture(),
+        vitalDataService: _VitalFixture(),
+        assignmentStore: AssignmentStore(directory: dir),
+        applyFullscreen: (value) async => applied.add(value),
+      );
+      addTearDown(reopened.dispose);
+      await reopened.init();
+      expect(reopened.settings.fullscreen, isTrue);
+      expect(applied, [true]);
+      await reopened.exitFullscreen();
+      expect((await store.loadSettings())!.fullscreen, isFalse);
+      expect(applied, [true, false]);
+      expect(
+        MonitorSettings.fromJson(MonitorSettings().toJson()).fullscreen,
+        isFalse,
+      );
+    },
+  );
+
   testWidgets(
     'Bed cards separate absent, vacant and pending from measured values',
     (tester) async {

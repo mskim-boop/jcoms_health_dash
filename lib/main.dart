@@ -1,9 +1,15 @@
+import 'dart:async';
+
+// Keep the same Material components as the dashboard.
+// ignore: deprecated_member_use
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
 import 'state/dashboard_controller.dart';
 import 'theme/app_theme.dart';
 import 'widgets/dashboard_page.dart';
+import 'widgets/dashboard_toolbar.dart';
 
 void main() => runApp(const RhcMonitorApp());
 
@@ -29,8 +35,40 @@ class RhcMonitorApp extends StatelessWidget {
   }
 }
 
-class _DashboardHome extends StatelessWidget {
+class _DashboardHome extends StatefulWidget {
   const _DashboardHome();
+
+  @override
+  State<_DashboardHome> createState() => _DashboardHomeState();
+}
+
+class _DashboardHomeState extends State<_DashboardHome> {
+  @override
+  void initState() {
+    super.initState();
+    FocusManager.instance.addEarlyKeyEventHandler(_handleFullscreenKey);
+  }
+
+  @override
+  void dispose() {
+    FocusManager.instance.removeEarlyKeyEventHandler(_handleFullscreenKey);
+    super.dispose();
+  }
+
+  KeyEventResult _handleFullscreenKey(KeyEvent event) {
+    final controller = context.read<DashboardController>();
+    if (controller.loading) return KeyEventResult.ignored;
+    final exit =
+        event.logicalKey == LogicalKeyboardKey.escape &&
+        controller.settings.fullscreen;
+    if (event.logicalKey != LogicalKeyboardKey.f11 && !exit) {
+      return KeyEventResult.ignored;
+    }
+    if (event is KeyDownEvent) {
+      unawaited(changeDashboardFullscreen(context, exit: exit));
+    }
+    return KeyEventResult.handled;
+  }
 
   @override
   Widget build(BuildContext context) {

@@ -169,7 +169,47 @@ bool Win32Window::Create(const std::wstring& title,
 }
 
 bool Win32Window::Show() {
-  return ShowWindow(window_handle_, SW_SHOWNORMAL);
+  return ShowWindow(window_handle_, fullscreen_ ? SW_SHOW : SW_SHOWNORMAL);
+}
+
+bool Win32Window::SetFullscreen(bool fullscreen) {
+  if (fullscreen == fullscreen_) return true;
+  HWND hwnd = window_handle_;
+  if (!hwnd) return false;
+
+  if (fullscreen) {
+    MONITORINFO monitor = {sizeof(MONITORINFO)};
+    if (!GetMonitorInfo(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST),
+                        &monitor) ||
+        !GetWindowPlacement(hwnd, &windowed_placement_)) {
+      return false;
+    }
+    windowed_style_ = GetWindowLongPtr(hwnd, GWL_STYLE);
+    if (IsZoomed(hwnd)) ShowWindow(hwnd, SW_RESTORE);
+    const LONG_PTR style = GetWindowLongPtr(hwnd, GWL_STYLE);
+    SetWindowLongPtr(hwnd, GWL_STYLE, (style & ~WS_OVERLAPPEDWINDOW) | WS_POPUP);
+    fullscreen_ = true;
+    const RECT& bounds = monitor.rcMonitor;
+    if (SetWindowPos(hwnd, HWND_TOP, bounds.left, bounds.top,
+                     bounds.right - bounds.left, bounds.bottom - bounds.top,
+                     SWP_FRAMECHANGED | SWP_NOOWNERZORDER | SWP_NOACTIVATE)) {
+      return true;
+    }
+    // Restore the framed window if applying monitor bounds failed.
+    SetFullscreen(false);
+    return false;
+  }
+
+  const LONG_PTR visible = GetWindowLongPtr(hwnd, GWL_STYLE) & WS_VISIBLE;
+  SetWindowLongPtr(hwnd, GWL_STYLE,
+                   (windowed_style_ & ~(WS_VISIBLE | WS_MAXIMIZE)) | visible);
+  fullscreen_ = false;
+  const BOOL restored = SetWindowPlacement(hwnd, &windowed_placement_);
+  const BOOL framed = SetWindowPos(
+      hwnd, nullptr, 0, 0, 0, 0,
+      SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER |
+          SWP_NOOWNERZORDER | SWP_NOACTIVATE);
+  return restored && framed;
 }
 
 // static
@@ -208,6 +248,18 @@ Win32Window::MessageHandler(HWND hwnd,
 
     case WM_DPICHANGED: {
       auto newRectSize = reinterpret_cast<RECT*>(lparam);
+      if (fullscreen_) {
+        MONITORINFO monitor = {sizeof(MONITORINFO)};
+        if (GetMonitorInfo(
+                MonitorFromRect(newRectSize, MONITOR_DEFAULTTONEAREST),
+                &monitor)) {
+          const RECT& bounds = monitor.rcMonitor;
+          SetWindowPos(hwnd, nullptr, bounds.left, bounds.top,
+                       bounds.right - bounds.left, bounds.bottom - bounds.top,
+                       SWP_NOZORDER | SWP_NOACTIVATE);
+          return 0;
+        }
+      }
       LONG newWidth = newRectSize->right - newRectSize->left;
       LONG newHeight = newRectSize->bottom - newRectSize->top;
 

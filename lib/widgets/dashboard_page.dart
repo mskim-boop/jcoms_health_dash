@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 // Keep the same Material components as the dashboard.
 // ignore: deprecated_member_use
@@ -21,7 +22,6 @@ import 'statistics_page.dart';
 
 const _cardColumns = 4;
 const _maxCardRows = 3;
-const _pageCapacity = _cardColumns * _maxCardRows;
 const _minCardHeight = 124.0;
 const _maxCardHeight = 174.0;
 const _paginationHeight = 58.0;
@@ -39,6 +39,7 @@ class _DashboardPageState extends State<DashboardPage> {
   String? _locatedBed;
   int _floor = 0;
   int _page = 0;
+  int _pageCapacity = _cardColumns * _maxCardRows;
   BedCondition? _statusFilter;
   DateTime? _resumeAt;
   Timer? _rotation;
@@ -80,7 +81,11 @@ class _DashboardPageState extends State<DashboardPage> {
   bool _matchesStatus(DashboardBed bed) =>
       _statusFilter == null || bed.status == _statusFilter;
 
-  List<List<DashboardBed>> _bedPages(Iterable<DashboardBed> beds) {
+  List<List<DashboardBed>> _bedPages(
+    Iterable<DashboardBed> beds, {
+    int? capacity,
+  }) {
+    final size = capacity ?? _pageCapacity;
     final byFloor = <int, List<DashboardBed>>{};
     for (final bed in beds.where(_matchesStatus)) {
       byFloor.putIfAbsent(bed.bed.floor, () => []).add(bed);
@@ -88,13 +93,29 @@ class _DashboardPageState extends State<DashboardPage> {
     final floors = byFloor.keys.toList()..sort();
     return [
       for (final floor in floors)
-        for (
-          var start = 0;
-          start < byFloor[floor]!.length;
-          start += _pageCapacity
-        )
-          byFloor[floor]!.skip(start).take(_pageCapacity).toList(),
+        for (var start = 0; start < byFloor[floor]!.length; start += size)
+          byFloor[floor]!.skip(start).take(size).toList(),
     ];
+  }
+
+  List<List<DashboardBed>> _resizePages(
+    Iterable<DashboardBed> beds,
+    int capacity,
+  ) {
+    final previous = _bedPages(beds);
+    if (capacity == _pageCapacity) return previous;
+    final anchor =
+        _locatedBed ??
+        (previous.isEmpty
+            ? null
+            : previous[_page.clamp(0, previous.length - 1)].first.bed.label);
+    _pageCapacity = capacity;
+    final pages = _bedPages(beds);
+    final index = pages.indexWhere(
+      (page) => page.any((bed) => bed.bed.label == anchor),
+    );
+    if (index >= 0) _page = index;
+    return pages;
   }
 
   void _locateBed(Bed bed) {
@@ -204,17 +225,13 @@ class _DashboardPageState extends State<DashboardPage> {
     for (final bed in beds) {
       counts.update(bed.status, (count) => count + 1);
     }
-    final bedPages = _bedPages(beds);
-    final pages = bedPages.length;
     final cardWidth = ((width - cardGap * (columns - 1)) / columns).clamp(
       0.0,
       double.infinity,
     );
-    final page = _page.clamp(0, pages > 0 ? pages - 1 : 0);
     final patients = beds.length - counts[BedCondition.vacant]!;
     final absent = counts[BedCondition.absent]!;
     final pending = counts[BedCondition.pending]!;
-    final visible = pages == 0 ? const <DashboardBed>[] : bedPages[page];
 
     return CustomScrollView(
       slivers: [
@@ -325,14 +342,36 @@ class _DashboardPageState extends State<DashboardPage> {
         ),
         SliverLayoutBuilder(
           builder: (context, constraints) {
+            final gridHeight =
+                constraints.viewportMainAxisExtent -
+                constraints.precedingScrollExtent -
+                inset;
+            final minHeight = columns == 2 ? _maxCardHeight : _minCardHeight;
+            int rowsFor(double height) => math.max(
+              _maxCardRows,
+              ((height + cardGap) / (minHeight + cardGap)).floor(),
+            );
+            var rows = _maxCardRows;
+            var capacity = _cardColumns * rows;
+            if (controller.settings.fullscreen) {
+              rows = rowsFor(gridHeight);
+              if (_bedPages(beds, capacity: columns * rows).length > 1) {
+                rows = rowsFor(gridHeight - _paginationHeight);
+              }
+              capacity = columns * rows;
+            }
+            final bedPages = _resizePages(beds, capacity);
+            final pages = bedPages.length;
+            final page = _page.clamp(0, pages > 0 ? pages - 1 : 0);
+            final visible = pages == 0
+                ? const <DashboardBed>[]
+                : bedPages[page];
             final cardHeight = columns == 2
                 ? _maxCardHeight
-                : ((constraints.viewportMainAxisExtent -
-                              constraints.precedingScrollExtent -
+                : ((gridHeight -
                               (pages > 1 ? _paginationHeight : 0) -
-                              inset -
-                              cardGap * (_maxCardRows - 1)) /
-                          _maxCardRows)
+                              cardGap * (rows - 1)) /
+                          rows)
                       .clamp(_minCardHeight, _maxCardHeight);
             return SliverPadding(
               padding: EdgeInsets.fromLTRB(inset, 0, inset, inset),

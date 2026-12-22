@@ -39,6 +39,9 @@ class Win32Window {
   // Show the current window. Returns true if the window was successfully shown.
   bool Show();
 
+  // Cover the current monitor and restore the previous window placement on exit.
+  bool SetFullscreen(bool fullscreen);
+
   // Release OS resources associated with window.
   void Destroy();
 
@@ -91,6 +94,9 @@ class Win32Window {
   static void UpdateTheme(HWND const window);
 
   bool quit_on_close_ = false;
+  bool fullscreen_ = false;
+  LONG_PTR windowed_style_ = 0;
+  WINDOWPLACEMENT windowed_placement_ = {sizeof(WINDOWPLACEMENT)};
 
   // window handle for top level window.
   HWND window_handle_ = nullptr;
