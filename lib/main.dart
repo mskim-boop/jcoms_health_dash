@@ -58,9 +58,16 @@ class _DashboardHomeState extends State<_DashboardHome> {
   KeyEventResult _handleFullscreenKey(KeyEvent event) {
     final controller = context.read<DashboardController>();
     if (controller.loading) return KeyEventResult.ignored;
-    final exit =
-        event.logicalKey == LogicalKeyboardKey.escape &&
-        controller.settings.fullscreen;
+    final escape = event.logicalKey == LogicalKeyboardKey.escape;
+    if (escape && event is KeyDownEvent) {
+      // Dismiss a dashboard selector before leaving full screen, even on hover.
+      final route = ModalRoute.of(context);
+      if (route != null && route.isCurrent && route.willHandlePopInternally) {
+        Navigator.of(context).pop();
+        return KeyEventResult.handled;
+      }
+    }
+    final exit = escape && controller.settings.fullscreen;
     if (event.logicalKey != LogicalKeyboardKey.f11 && !exit) {
       return KeyEventResult.ignored;
     }
