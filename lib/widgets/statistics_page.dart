@@ -1,11 +1,14 @@
 import 'dart:math' as math;
 
 import 'package:fl_chart/fl_chart.dart';
+// Keep the same Material components as the dashboard.
+// ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 
 import '../logic/measurement_statistics.dart';
 import '../logic/record_range.dart';
+import '../services/hub_client.dart';
 import '../theme/app_theme.dart';
 import '../models/bed.dart';
 import 'record_page.dart';
@@ -22,10 +25,17 @@ class StatisticsPage extends StatefulWidget {
     super.key,
     required this.history,
     required this.patient,
+    this.loadHistory,
   });
 
   final MeasurementHistory history;
   final Bed patient;
+  final Future<HubHistory> Function(
+    Bed,
+    RecordRange,
+    bool Function() isCurrent,
+  )?
+  loadHistory;
 
   @override
   State<StatisticsPage> createState() => _StatisticsPageState();
@@ -33,19 +43,53 @@ class StatisticsPage extends StatefulWidget {
 
 class _StatisticsPageState extends State<StatisticsPage> {
   RecordPeriod _period = RecordPeriod.day;
+  RecordRange? _custom;
+  MeasurementHistory? _snapshot;
+  String? _notice;
+  bool _loading = false;
+  bool _failed = false;
+
+  Future<void> _select(RecordPeriod period, [RecordRange? custom]) async {
+    final load = widget.loadHistory;
+    setState(() {
+      _period = period;
+      if (custom != null) _custom = custom;
+      _snapshot = null;
+      _notice = null;
+      _failed = false;
+      _loading = custom != null && load != null;
+    });
+    if (custom == null || load == null) return;
+    final bed = widget.patient;
+    bool isCurrent() =>
+        mounted && _period == RecordPeriod.custom && custom == _custom;
+    try {
+      final result = await load(bed, custom, isCurrent);
+      if (!isCurrent()) return;
+      setState(() {
+        _snapshot = MeasurementHistory([bed], (_) => result.rows);
+        _notice = [
+          if (result.step == 60) '1분 평균값을 기준으로 집계합니다.',
+          if (result.paged) '허브 조회 한도에 맞춰 전체 기간을 나누어 불러왔습니다.',
+        ].join(' ');
+        _loading = false;
+      });
+    } catch (_) {
+      if (!isCurrent()) return;
+      setState(() {
+        _failed = true;
+        _loading = false;
+      });
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
     final patient = widget.patient;
-    final history = widget.history;
-    final range = history.patientRange(_period, patient.label);
-    final report = history.summarize(
-      range,
-      floor: patient.floor,
-      patientBedLabel: patient.label,
-    );
-    final total = report.total;
-
+    final history = _snapshot ?? widget.history;
+    final range = _period == RecordPeriod.custom
+        ? _custom
+        : history.patientRange(_period, patient.label);
     return RecordPage(
       title: '${patient.label} · 베드 통계',
       recordHint: '시간이 기록된 배정 베드의 측정값을 집계합니다. 환자 부재 구간은 제외합니다.',
@@ -53,7 +97,9 @@ class _StatisticsPageState extends State<StatisticsPage> {
         RecordFilters(
           period: _period,
           range: range,
-          onPeriodChanged: (value) => setState(() => _period = value),
+          lastCustom: _custom,
+          onPeriodChanged: _select,
+          onCustomRange: (range) => _select(RecordPeriod.custom, range),
           extraFilter: Text(
             [
               patient.isVacant ? '미배정' : patient.name,
@@ -63,42 +109,79 @@ class _StatisticsPageState extends State<StatisticsPage> {
           ),
         ),
         const SizedBox(height: 16),
+        if (_loading)
+          const LinearProgressIndicator(semanticsLabel: '측정 기록 조회 중')
+        else if (_failed)
+          RecordCard(
+            child: Column(
+              children: [
+                const Text('허브에서 측정 기록을 불러오지 못했습니다.'),
+                TextButton(
+                  onPressed: () => _select(RecordPeriod.custom, _custom),
+                  child: const Text('다시 시도'),
+                ),
+              ],
+            ),
+          )
+        else ...[
+          if (_notice?.isNotEmpty == true)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: Text(_notice!, style: recordSecondaryStyle),
+            ),
+          ..._results(history, range),
+        ],
+      ],
+    );
+  }
+
+  List<Widget> _results(MeasurementHistory history, RecordRange? range) {
+    final patient = widget.patient;
+    final report = history.summarize(
+      range,
+      floor: patient.floor,
+      patientBedLabel: patient.label,
+    );
+    final total = report.total;
+
+    return [
+      RecordGrid(
+        columns: 4,
+        minWidth: 200,
+        children: [
+          RecordSummaryCard(
+            '유효 측정',
+            '${recordCountFormat.format(total.sampleCount)} 건',
+            Icons.monitor_heart_outlined,
+            AppColors.rowSelectedBg,
+          ),
+          RecordSummaryCard(
+            '측정 베드',
+            '${recordCountFormat.format(total.bedCount)} 개',
+            Icons.bed_outlined,
+            AppColors.floorBtnSelected,
+          ),
+          RecordSummaryCard(
+            '평균 심박동',
+            _measurement(total.heart?.average, 'bpm'),
+            Icons.favorite_border_rounded,
+            AppColors.statusRed,
+          ),
+          RecordSummaryCard(
+            '평균 호흡',
+            _measurement(total.breath?.average, 'rpm'),
+            Icons.air_rounded,
+            AppColors.floorBtnSelected,
+          ),
+        ],
+      ),
+      const SizedBox(height: 16),
+      if (range != null && (total.heart != null || total.breath != null)) ...[
         RecordGrid(
-          columns: 4,
-          minWidth: 200,
+          columns: 2,
+          minWidth: 360,
           children: [
-            RecordSummaryCard(
-              '유효 측정',
-              '${recordCountFormat.format(total.sampleCount)} 건',
-              Icons.monitor_heart_outlined,
-              AppColors.rowSelectedBg,
-            ),
-            RecordSummaryCard(
-              '측정 베드',
-              '${recordCountFormat.format(total.bedCount)} 개',
-              Icons.bed_outlined,
-              AppColors.floorBtnSelected,
-            ),
-            RecordSummaryCard(
-              '평균 심박동',
-              _measurement(total.heart?.average, 'bpm'),
-              Icons.favorite_border_rounded,
-              AppColors.statusRed,
-            ),
-            RecordSummaryCard(
-              '평균 호흡',
-              _measurement(total.breath?.average, 'rpm'),
-              Icons.air_rounded,
-              AppColors.floorBtnSelected,
-            ),
-          ],
-        ),
-        const SizedBox(height: 16),
-        if (range != null && total.heart != null && total.breath != null) ...[
-          RecordGrid(
-            columns: 2,
-            minWidth: 360,
-            children: [
+            if (total.heart != null)
               _TrendCard(
                 title: '평균 심박동 추이',
                 summary: total.heart!,
@@ -108,6 +191,7 @@ class _StatisticsPageState extends State<StatisticsPage> {
                 color: AppColors.statusRed,
                 step: 30,
               ),
+            if (total.breath != null)
               _TrendCard(
                 title: '평균 호흡 추이',
                 summary: total.breath!,
@@ -117,17 +201,16 @@ class _StatisticsPageState extends State<StatisticsPage> {
                 color: AppColors.floorBtnSelected,
                 step: 10,
               ),
-            ],
-          ),
-          const SizedBox(height: 16),
-        ],
-        _PatientReadings(
-          key: ValueKey(_period),
-          label: patient.label,
-          readings: report.readings,
+          ],
         ),
+        const SizedBox(height: 16),
       ],
-    );
+      _PatientReadings(
+        key: ValueKey((_period, _custom)),
+        label: patient.label,
+        readings: report.readings,
+      ),
+    ];
   }
 }
 
@@ -227,10 +310,9 @@ class _TrendCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final isSingleDay = range.isSingleDay;
-    final labelFormat = isSingleDay ? _hourFormat : _dayFormat;
+    final labelFormat = range.useTimeAxis ? _hourFormat : _dayFormat;
     final stepMinutes = range.minutesPerBucket;
-    final bucketLabel = !isSingleDay
+    final bucketLabel = !range.useTimeAxis
         ? '${range.daysPerBucket}일'
         : stepMinutes % 60 == 0
         ? '${stepMinutes ~/ 60}시간'

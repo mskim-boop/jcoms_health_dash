@@ -43,7 +43,12 @@ class AlertHistory extends StatefulWidget {
 
 class _AlertHistoryState extends State<AlertHistory> {
   _HistoryView _view = _HistoryView.measurements;
-  RecordPeriod _period = RecordPeriod.day;
+  // Keep both defaults until the user chooses a period for this dialog.
+  RecordPeriod? _selection;
+  RecordRange? _custom;
+  RecordPeriod get _period =>
+      _selection ??
+      (_view == _HistoryView.actions ? RecordPeriod.all : RecordPeriod.day);
   _Severity _severity = _Severity.all;
   int _floor = 0;
   int _page = 0;
@@ -121,11 +126,39 @@ class _AlertHistoryState extends State<AlertHistory> {
     );
   }
 
+  Widget _filters(RecordRange? range) => RecordFilters(
+    period: _period,
+    floor: _floor,
+    range: range,
+    lastCustom: _custom,
+    onCustomRange: (value) => setState(() {
+      _selection = RecordPeriod.custom;
+      _custom = value;
+      _page = 0;
+    }),
+    onPeriodChanged: (value) => setState(() {
+      _selection = value;
+      _page = 0;
+    }),
+    onFloorChanged: (value) => setState(() {
+      _floor = value;
+      _page = 0;
+    }),
+    extraFilter: RecordFilter(
+      label: '단계',
+      value: _severity,
+      options: {for (final option in _Severity.values) option: option.label},
+      onChanged: (value) => setState(() {
+        _severity = value;
+        _page = 0;
+      }),
+    ),
+  );
+
   Widget _measurements(AlertStatistics history) {
-    final range = _period.range(
-      history.firstRecordedAt,
-      history.lastRecordedAt,
-    );
+    final range = _period == RecordPeriod.custom
+        ? _custom
+        : _period.range(history.firstRecordedAt, history.lastRecordedAt);
     final alerts = range == null
         ? const <AlertEvent>[]
         : history.events
@@ -146,30 +179,18 @@ class _AlertHistoryState extends State<AlertHistory> {
         key: const ValueKey('alert-measurement-history'),
         padding: _viewInsets,
         children: [
-          RecordFilters(
-            period: _period,
-            floor: _floor,
-            range: range,
-            onPeriodChanged: (value) => setState(() {
-              _period = value;
-              _page = 0;
-            }),
-            onFloorChanged: (value) => setState(() {
-              _floor = value;
-              _page = 0;
-            }),
-            extraFilter: RecordFilter(
-              label: '단계',
-              value: _severity,
-              options: {
-                for (final option in _Severity.values) option: option.label,
-              },
-              onChanged: (value) => setState(() {
-                _severity = value;
-                _page = 0;
-              }),
+          _filters(range),
+          if (range != null &&
+              range.isCustom &&
+              (history.firstRecordedAt == null ||
+                  range.start.isBefore(history.firstRecordedAt!)))
+            const Padding(
+              padding: EdgeInsets.only(top: 8),
+              child: Text(
+                '측정 경보는 대시보드에 불러온 측정 기록에서만 조회합니다.',
+                style: recordSecondaryStyle,
+              ),
             ),
-          ),
           _HistorySummary(
             count: alerts.length,
             description: '같은 유형·단계가 이어지면 침상별로 1건으로 집계합니다.',
@@ -213,7 +234,28 @@ class _AlertHistoryState extends State<AlertHistory> {
   }
 
   Widget _journal() {
-    final journal = widget.journal;
+    DateTime? timeOf(Map<String, dynamic> entry) =>
+        alertLocalTime(entry['time']);
+    final range = _period == RecordPeriod.custom
+        ? _custom
+        : _period.range(
+            widget.journal.map(timeOf).nonNulls.firstOrNull,
+            widget.journal.reversed.map(timeOf).nonNulls.firstOrNull,
+          );
+    final journal = widget.journal.where((entry) {
+      if (_period != RecordPeriod.all) {
+        final time = timeOf(entry);
+        if (time == null || range == null || !range.contains(time)) {
+          return false;
+        }
+      }
+      if (_floor != 0 && !'${entry['bed']}'.startsWith('$_floor')) return false;
+      return switch (_severity) {
+        _Severity.all => true,
+        _Severity.caution => _journalCondition(entry) == BedCondition.caution,
+        _Severity.danger => _journalCondition(entry) == BedCondition.danger,
+      };
+    }).toList();
     return Scrollbar(
       controller: _journalScroll,
       child: ListView.builder(
@@ -223,13 +265,22 @@ class _AlertHistoryState extends State<AlertHistory> {
         itemCount: journal.isEmpty ? 2 : journal.length + 2,
         itemBuilder: (context, index) {
           if (index == 0) {
-            return _HistorySummary(
-              count: journal.length,
-              description: '침상별 조치와 상태 변경을 최신순으로 표시합니다.',
+            return Column(
+              children: [
+                _filters(range),
+                _HistorySummary(
+                  count: journal.length,
+                  description: '침상별 조치와 상태 변경을 최신순으로 표시합니다.',
+                ),
+              ],
             );
           }
           if (journal.isEmpty) {
-            return const RecordEmpty(message: '저장된 조치 기록이 없습니다.');
+            return RecordEmpty(
+              message: widget.journal.isEmpty
+                  ? '저장된 조치 기록이 없습니다.'
+                  : '선택한 조건에 해당하는 조치 기록이 없습니다.',
+            );
           }
           if (index == 1) {
             return const ClipRRect(

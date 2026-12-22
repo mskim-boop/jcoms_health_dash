@@ -159,6 +159,7 @@ class _DashboardPageState extends State<DashboardPage> {
       (_) => StatisticsPage(
         history: controller.measurementHistory,
         patient: patient,
+        loadHistory: controller.isLive ? controller.bedHistory : null,
       ),
     );
   }

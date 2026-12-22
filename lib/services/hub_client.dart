@@ -1,8 +1,13 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:intl/intl.dart';
+
+import '../logic/record_range.dart';
+import '../models/vital_row.dart';
 import 'app_update.dart';
 import 'hub_access.dart';
+import 'live_vital_service.dart';
 
 /// Installation values of a module on a bed (hub `installations` table).
 class ModuleInstallation {
@@ -539,6 +544,8 @@ class _HubRequestError extends StateError {
   final int statusCode;
 }
 
+typedef HubHistory = ({List<VitalRow> rows, int step, bool paged});
+
 class HubClient {
   HubClient(this.baseUrl, {HttpClient? client, String? accessCode})
     : _access = HubAccess.parse(accessCode),
@@ -670,6 +677,92 @@ class HubClient {
       );
     }
     return decoded;
+  }
+
+  // hub_api.HISTORY_LIMIT applies to rows, including when step is 60.
+  static const historyLimit = 7 * 86400;
+  static final _stamp = DateFormat('yyyy-MM-dd HH:mm:ss', 'en_US');
+
+  /// Fetch a separate snapshot without replacing the live rolling history.
+  Future<HubHistory> history(
+    String label,
+    RecordRange range, {
+    DateTime? measurementsSince,
+    bool Function()? isCurrent,
+    int limit = historyLimit,
+  }) async {
+    final step = range.end.difference(range.start) > const Duration(hours: 4)
+        ? 60
+        : 1;
+    final rows = <VitalRow>[];
+    final pageSize = limit.clamp(1, historyLimit);
+    final until = range.lastInstant;
+    var from = range.start;
+    final since = measurementsSince?.toLocal();
+    if (since != null && since.isAfter(from)) {
+      // Do not include a second or minute shared with a previous assignment.
+      final bucket = DateTime(
+        since.year,
+        since.month,
+        since.day,
+        since.hour,
+        since.minute,
+        step == 1 ? since.second : 0,
+      );
+      from = bucket.isBefore(since)
+          ? bucket.add(Duration(seconds: step))
+          : bucket;
+    }
+    var paged = false;
+    while (!from.isAfter(until)) {
+      // Bound work on archived data too (the hub unpacks it before LIMIT).
+      final windowEnd = from
+          .add(const Duration(days: LiveVitalService.historyDays))
+          .subtract(const Duration(seconds: 1));
+      final to = windowEnd.isBefore(until) ? windowEnd : until;
+      final path = Uri(
+        path: '/api/history',
+        queryParameters: {
+          'label': label,
+          'from': _stamp.format(from),
+          'to': _stamp.format(to),
+          'limit': '$pageSize',
+          'step': '$step',
+        },
+      );
+      final data =
+          await _call('GET', path.toString(), null, const Duration(seconds: 30))
+              as Map<String, dynamic>;
+      if (isCurrent != null && !isCurrent()) {
+        // The user closed the view or picked another period. Stop paging
+        // without returning a partial report.
+        throw StateError('측정 기록 조회가 취소되었습니다.');
+      }
+      final page = (data['rows'] as List).cast<Map<String, dynamic>>();
+      for (final item in page) {
+        final row = LiveVitalService.rowFromHistory(item);
+        final time = row?.recordedAt;
+        if (row != null &&
+            time != null &&
+            !time.isBefore(from) &&
+            !time.isAfter(to)) {
+          rows.add(row);
+        }
+      }
+      if (page.length >= pageSize) {
+        // Use the raw cursor even if the last row was 판정중 and filtered out.
+        final last = DateTime.parse(page.last['ts'] as String);
+        if (last.isBefore(from) || last.isAfter(to)) {
+          throw const FormatException('허브의 기록 시각이 조회 범위를 벗어났습니다.');
+        }
+        from = last.add(Duration(seconds: step));
+      } else {
+        if (to == until) break;
+        from = to.add(const Duration(seconds: 1));
+      }
+      if (!from.isAfter(until)) paged = true;
+    }
+    return (rows: rows, step: step, paged: paged);
   }
 
   Future<List<HubModule>> modules() async {
