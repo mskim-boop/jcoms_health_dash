@@ -1411,14 +1411,14 @@ class _GlobalSettingsState extends State<_GlobalSettings> {
                 contentPadding: EdgeInsets.zero,
                 title: Text('25% 변동 폭 보정'),
                 subtitle: Text(
-                  '침대별 최근 1시간 심박 중앙값을 기준으로 변동 폭을 25%로 줄입니다. 1시간 기록이 없으면 원본값을 표시합니다.',
+                  '침대별 최근 10분 심박 중앙값을 기준으로 변동 폭을 25%로 줄입니다. 10분 기록이 없으면 원본값을 표시합니다.',
                   style: _quiet,
                 ),
               ),
             ],
           ),
         ),
-        const Text('보정값 = 최근 1시간 중앙값 + (현재 심박 − 중앙값) × 0.25', style: _quiet),
+        const Text('보정값 = 최근 10분 중앙값 + (현재 심박 − 중앙값) × 0.25', style: _quiet),
         const Text(
           '예: 중앙값 80일 때 70 → 77.5 · 80 → 80.0 · 90 → 82.5 BPM',
           style: _quiet,
