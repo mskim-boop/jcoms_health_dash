@@ -36,7 +36,15 @@ class LiveVitalService implements VitalSource {
   final _lastTs = <String, String>{};
   final _minute = <String, _MinuteAccumulator>{};
   final _loaded = <String>{};
+  final _absentAt = <String, DateTime>{};
+  final _judgingSince = <String, DateTime>{};
   String? _error;
+
+  /// An empty room's radar briefly reports "판정중" on stray echoes (site
+  /// replay: about every 90 s, mostly 1-7 s). A bed that was 부재 keeps showing
+  /// 부재 for this long before it turns into 측정 대기; a person entering is
+  /// confirmed as 재실 after 3 s, well inside this hold.
+  static const absentHold = Duration(seconds: 10);
 
   /// Days of per-minute history loaded from the hub database.
   static const historyDays = 30;
@@ -92,9 +100,15 @@ class LiveVitalService implements VitalSource {
     for (final item in rows.cast<Map<String, dynamic>>()) {
       final label = item['label'] as String?;
       if (label == null) continue;
-      final row = rowFromHub(item);
+      final held = _heldAbsent(label, item);
+      final row = rowFromHub(item) ?? held;
       if (row == null) continue;
       final ts = item['ts'] as String;
+      if (_judgingSince.containsKey(label)) {
+        // A held 부재 is shown, not recorded: history keeps the hub's own rows.
+        _current[label] = row;
+        continue;
+      }
       _current[label] = await _withLiveMedian(label, row, ts);
       if (_lastTs[label] == ts) continue;
       _lastTs[label] = ts;
@@ -110,6 +124,43 @@ class LiveVitalService implements VitalSource {
       _loaded.add(label);
       await _loadHistory(label);
     }
+  }
+
+  /// Remembers 부재 rows, and while a 부재 bed reports "판정중" for at most
+  /// [absentHold] (by hub time) returns a 부재 row for it; otherwise null.
+  VitalRow? _heldAbsent(String label, Map<String, dynamic> item) {
+    final row = rowFromHub(item);
+    final time = item['ts'] is String
+        ? DateTime.tryParse((item['ts'] as String).replaceFirst(' ', 'T'))
+        : null;
+    final judging =
+        item['online'] == true &&
+        item['fall'] != true &&
+        item['presence'] == '판정중' &&
+        time != null;
+    if (!judging) {
+      _judgingSince.remove(label);
+      if (row != null && row.fall == LiveFall.absent && time != null) {
+        _absentAt[label] = time;
+      } else {
+        _absentAt.remove(label);
+      }
+      return null;
+    }
+    final absentAt = _absentAt[label];
+    if (absentAt == null) return null;
+    final since = _judgingSince.putIfAbsent(label, () => time);
+    if (time.difference(since) >= absentHold || time.isBefore(absentAt)) {
+      _absentAt.remove(label);
+      _judgingSince.remove(label);
+      return null;
+    }
+    return VitalRow(
+      recordedAt: time,
+      fall: LiveFall.absent,
+      heart: double.nan,
+      resp: double.nan,
+    );
   }
 
   Future<VitalRow> _withLiveMedian(

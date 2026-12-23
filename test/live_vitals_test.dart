@@ -244,6 +244,50 @@ void main() {
       expect(live.error, contains('허브'));
       live.close();
     });
+
+    test('a 부재 bed stays 부재 for 10 s of 판정중, then shows 측정 대기', () async {
+      final live = LiveVitalService('http://127.0.0.1:${server.port}');
+      addTearDown(live.close);
+      Map<String, dynamic> at(String s, String presence) => hubRow(
+        ts: '2026-12-07 16:40:$s',
+        presence: presence,
+        heart: null,
+        breath: null,
+      );
+      Future<double?> fallAt(String s, String presence) async {
+        payload = [at(s, presence)];
+        await live.refresh();
+        return live.current('302-1', 0)?.fall;
+      }
+
+      expect(await fallAt('00', '공실'), LiveFall.absent);
+      // A stray echo: 판정중 for a few seconds, then empty again.
+      expect(await fallAt('01', '판정중'), LiveFall.absent);
+      expect(await fallAt('07', '판정중'), LiveFall.absent);
+      expect(await fallAt('08', '공실'), LiveFall.absent);
+      // Held rows are not written into the minute history.
+      expect(
+        live.rowsOf('302-1').where((r) => r.recordedAt?.second == 7),
+        isEmpty,
+      );
+      // 판정중 that lasts 10 s turns into 측정 대기 (no row).
+      expect(await fallAt('10', '판정중'), LiveFall.absent);
+      expect(await fallAt('19', '판정중'), LiveFall.absent);
+      expect(await fallAt('20', '판정중'), isNull);
+      expect(await fallAt('25', '판정중'), isNull);
+      // A person entering is confirmed as 재실 within the hold.
+      expect(await fallAt('30', '공실'), LiveFall.absent);
+      expect(await fallAt('31', '판정중'), LiveFall.absent);
+      expect(await fallAt('34', '재실'), LiveFall.normal);
+      // 판정중 after 재실 (not after 부재) is shown as 측정 대기 right away.
+      expect(await fallAt('35', '판정중'), isNull);
+      // An offline module is never held.
+      expect(await fallAt('40', '공실'), LiveFall.absent);
+      payload = [hubRow(online: false)];
+      await live.refresh();
+      expect(live.current('302-1', 0), isNull);
+      expect(await fallAt('42', '판정중'), isNull);
+    });
   });
 
   group('settings', () {
