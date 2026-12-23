@@ -73,7 +73,7 @@ class DashboardBed {
   bool get present => row != null && !VitalStatus.isAbsent(row!.fall);
 
   bool get heartCorrected =>
-      settings.heartCorrection == HeartCorrection.quarterSwing;
+      settings.heartCorrection.corrected;
 
   double get heartReading => heartRateForDisplay(
     row?.heart,

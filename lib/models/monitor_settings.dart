@@ -252,10 +252,7 @@ class MonitorSettings {
     }
     return MonitorSettings(
       heart: VitalRange.fromJson(json['heart']),
-      heartCorrection:
-          json['heartCorrection'] == HeartCorrection.quarterSwing.name
-          ? HeartCorrection.quarterSwing
-          : HeartCorrection.raw,
+      heartCorrection: HeartCorrection.fromName(json['heartCorrection']),
       breath: VitalRange.fromJson(json['breath']),
       floorOverrides: {
         for (final floor in (json['floors'] as Map<String, dynamic>).entries)

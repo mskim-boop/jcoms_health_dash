@@ -564,8 +564,7 @@ class DashboardController extends ChangeNotifier {
       range,
       measurementsSince: bed.measurementsSince,
       isCurrent: isCurrent,
-      includeHeartMedian:
-          _settings.heartCorrection == HeartCorrection.quarterSwing,
+      includeHeartMedian: _settings.heartCorrection.corrected,
     );
   }
 
