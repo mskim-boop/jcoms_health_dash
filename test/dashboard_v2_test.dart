@@ -85,7 +85,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(
         find.text(
-          '침대별 최근 10분 심박 중앙값을 기준으로 변동 폭을 선택한 비율만큼 반영합니다. 10분 기록이 없으면 원본값을 표시합니다.',
+          '침대별 최근 10분 심박 중앙값에서 변동 폭을 선택한 비율만큼 반영합니다. 10분 기록이 없으면 원본값을 표시합니다.',
         ),
         findsOneWidget,
       );
@@ -93,10 +93,7 @@ void main() {
         find.text('보정값 = 최근 10분 중앙값 + (현재 심박 − 중앙값) × 반영 비율'),
         findsOneWidget,
       );
-      expect(
-        find.text('예: 중앙값 80, 현재 90일 때 25% → 82.5 · 50% → 85.0 · 75% → 87.5 · 100% → 90 BPM'),
-        findsOneWidget,
-      );
+      expect(find.text('예: 중앙값 80, 현재 90 → 82.5 BPM'), findsOneWidget);
       await _captureHeart(tester, 'hrm-settings');
       await _tap(tester, find.text('설정 저장'));
       expect(controller.settings.heartCorrection, HeartCorrection.quarterSwing);
@@ -164,6 +161,101 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     },
   );
+  testWidgets('heart correction slider snaps, updates its preview and saves', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(1366, 768));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final store = _MemoryStore();
+    final controller = _controller(store);
+    await tester.pumpWidget(RhcMonitorApp(createController: () => controller));
+    await tester.pumpAndSettle();
+
+    Finder tick(HeartCorrection correction) =>
+        find.byKey(ValueKey('heart-correction-${correction.name}'));
+    final slider = find.byKey(const ValueKey('heart-correction-slider'));
+    final dirty = find.byKey(const ValueKey('settings-dirty-alert'));
+    Future<void> openAlert() async {
+      await _tap(tester, find.text('전체 설정'));
+      await _tap(tester, find.byKey(const ValueKey('settings-menu-alert')));
+      await tester.ensureVisible(slider);
+      await tester.pumpAndSettle();
+    }
+
+    void expectCorrection(HeartCorrection correction, String example) {
+      expect(tester.widget<Slider>(slider).value, correction.index.toDouble());
+      expect(
+        find.text(
+          correction.corrected ? '${correction.percent} 반영' : '100% · 원본값 (기본)',
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('예: 중앙값 80, 현재 90 → $example BPM'), findsOneWidget);
+    }
+
+    await openAlert();
+    expectCorrection(HeartCorrection.raw, '90.0');
+    expect(dirty, findsNothing);
+
+    final rawX = tester.getCenter(tick(HeartCorrection.raw)).dx;
+    final halfX = tester.getCenter(tick(HeartCorrection.halfSwing)).dx;
+    await tester.dragFrom(
+      Offset(rawX, tester.getCenter(slider).dy),
+      Offset(halfX - rawX, 0),
+    );
+    await tester.pumpAndSettle();
+    expectCorrection(HeartCorrection.halfSwing, '85.0');
+    expect(dirty, findsOneWidget);
+    expect(controller.settings.heartCorrection, HeartCorrection.raw);
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.pumpAndSettle();
+    expectCorrection(HeartCorrection.threeQuarterSwing, '87.5');
+    await _tap(tester, tick(HeartCorrection.quarterSwing));
+    expectCorrection(HeartCorrection.quarterSwing, '82.5');
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+    await tester.pumpAndSettle();
+    expectCorrection(HeartCorrection.quarterSwing, '82.5');
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.pumpAndSettle();
+    expectCorrection(HeartCorrection.halfSwing, '85.0');
+
+    await _tap(tester, tick(HeartCorrection.raw));
+    expectCorrection(HeartCorrection.raw, '90.0');
+    expect(dirty, findsNothing);
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.pumpAndSettle();
+    expectCorrection(HeartCorrection.raw, '90.0');
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+    await tester.pumpAndSettle();
+    expectCorrection(HeartCorrection.threeQuarterSwing, '87.5');
+    await _tap(tester, find.text('설정 저장'));
+    expect(
+      controller.settings.heartCorrection,
+      HeartCorrection.threeQuarterSwing,
+    );
+    expect(
+      (await store.loadSettings())!.heartCorrection,
+      HeartCorrection.threeQuarterSwing,
+    );
+
+    await openAlert();
+    expectCorrection(HeartCorrection.threeQuarterSwing, '87.5');
+    await _tap(tester, tick(HeartCorrection.raw));
+    expect(dirty, findsOneWidget);
+    await _tap(tester, find.text('취소'));
+    await _tap(tester, find.text('저장하지 않고 닫기'));
+    expect(
+      controller.settings.heartCorrection,
+      HeartCorrection.threeQuarterSwing,
+    );
+    expect(
+      (await store.loadSettings())!.heartCorrection,
+      HeartCorrection.threeQuarterSwing,
+    );
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+  });
   testWidgets('old and new fall journal reasons retain the red severity', (
     tester,
   ) async {

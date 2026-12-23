@@ -15,6 +15,7 @@ import '../theme/app_theme.dart';
 import 'dashboard_update_dialog.dart';
 import 'engine_update_card.dart';
 import 'firmware_rollout_dialog.dart';
+import 'heart_correction_slider.dart';
 import 'module_hub_address_dialog.dart';
 import 'module_wifi_dialog.dart';
 import 'settings_range_slider.dart';
@@ -1388,37 +1389,48 @@ class _GlobalSettingsState extends State<_GlobalSettings> {
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const Text('심박 보정', style: AppType.strong),
-        RadioGroup<HeartCorrection>(
-          groupValue: _heartCorrection,
-          onChanged: (value) {
-            if (value != null) _change(() => _heartCorrection = value);
-          },
-          child: Column(
-            children: [
-              for (final c in HeartCorrection.values)
-                RadioListTile(
-                  key: ValueKey('heart-correction-${c.name}'),
-                  value: c,
-                  dense: true,
-                  visualDensity: VisualDensity.compact,
-                  contentPadding: EdgeInsets.zero,
-                  title: Text(
-                    c.corrected ? '${c.percent} 반영' : '100% 반영 · 원본값 사용 (기본)',
-                  ),
+        Row(
+          children: [
+            const Icon(Icons.tune, color: AppColors.floorBtnSelected),
+            const SizedBox(width: AppSpace.x8),
+            const Text('심박 보정', style: AppType.strong),
+            const SizedBox(width: AppSpace.x12),
+            Expanded(
+              child: Text(
+                _heartCorrection.corrected
+                    ? '${_heartCorrection.percent} 반영'
+                    : '100% · 원본값 (기본)',
+                textAlign: TextAlign.end,
+                style: AppType.loud.copyWith(
+                  color: AppColors.brandInk,
+                  fontFeatures: AppType.tabular,
                 ),
-            ],
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: AppSpace.x4),
+        HeartCorrectionSlider(
+          value: _heartCorrection,
+          onChanged: _saving
+              ? null
+              : (value) => _change(() => _heartCorrection = value),
+        ),
+        const SizedBox(height: AppSpace.x4),
+        Text(
+          '예: 중앙값 80, 현재 90 → '
+          '${heartRateForDisplay(90, _heartCorrection, median: 80).toStringAsFixed(1)} BPM',
+          style: AppType.caption.copyWith(
+            color: AppColors.brandInk,
+            fontFeatures: AppType.tabular,
           ),
         ),
+        const SizedBox(height: AppSpace.x4),
         const Text(
-          '침대별 최근 10분 심박 중앙값을 기준으로 변동 폭을 선택한 비율만큼 반영합니다. 10분 기록이 없으면 원본값을 표시합니다.',
+          '침대별 최근 10분 심박 중앙값에서 변동 폭을 선택한 비율만큼 반영합니다. 10분 기록이 없으면 원본값을 표시합니다.',
           style: _quiet,
         ),
         const Text('보정값 = 최근 10분 중앙값 + (현재 심박 − 중앙값) × 반영 비율', style: _quiet),
-        const Text(
-          '예: 중앙값 80, 현재 90일 때 25% → 82.5 · 50% → 85.0 · 75% → 87.5 · 100% → 90 BPM',
-          style: _quiet,
-        ),
       ],
     ),
   );
