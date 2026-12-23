@@ -66,11 +66,11 @@ void main() {
           patient: bed,
           history: MeasurementHistory(
             [bed],
-            (_) => [_row(_at(8), 80)],
+            (_) => [_row(_at(8, 55), 80)],
             heartCorrection: HeartCorrection.quarterSwing,
           ),
           loadHistory: (_, range, isCurrent) async => (
-            rows: [_row(_at(8), 80), _row(_at(9), 70)],
+            rows: [_row(_at(8, 55), 80), _row(_at(9), 70)],
             step: 1,
             paged: false,
           ),

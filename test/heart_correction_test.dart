@@ -47,22 +47,22 @@ void main() {
     },
   );
 
-  test('sliding raw median includes exactly one preceding hour', () {
+  test('sliding raw median includes exactly the preceding ten minutes', () {
     final window = HeartMedianWindow();
     expect(window.observe(time, 70), isNull);
     expect(window.observe(time, 90), isNull); // same time is excluded
-    expect(window.observe(time.add(const Duration(minutes: 30)), 100), 80);
-    expect(window.observe(time.add(const Duration(minutes: 50)), 0), 90);
+    expect(window.observe(time.add(const Duration(minutes: 5)), 100), 80);
+    expect(window.observe(time.add(const Duration(seconds: 500)), 0), 90);
     expect(
-      window.observe(time.add(const Duration(minutes: 55)), double.nan),
+      window.observe(time.add(const Duration(seconds: 550)), double.nan),
       90,
     );
-    expect(window.medianBefore(time.add(const Duration(hours: 1))), 90);
+    expect(window.medianBefore(time.add(const Duration(minutes: 10))), 90);
     expect(
-      window.medianBefore(time.add(const Duration(hours: 1, seconds: 1))),
+      window.medianBefore(time.add(const Duration(minutes: 10, seconds: 1))),
       100,
     );
-    expect(window.medianBefore(time.add(const Duration(hours: 2))), isNull);
+    expect(window.medianBefore(time.add(const Duration(minutes: 20))), isNull);
     expect(window.isEmpty, isTrue);
   });
 

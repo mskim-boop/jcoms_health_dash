@@ -85,12 +85,12 @@ void main() {
       await tester.pumpAndSettle();
       expect(
         find.text(
-          '침대별 최근 1시간 심박 중앙값을 기준으로 변동 폭을 25%로 줄입니다. 1시간 기록이 없으면 원본값을 표시합니다.',
+          '침대별 최근 10분 심박 중앙값을 기준으로 변동 폭을 25%로 줄입니다. 10분 기록이 없으면 원본값을 표시합니다.',
         ),
         findsOneWidget,
       );
       expect(
-        find.text('보정값 = 최근 1시간 중앙값 + (현재 심박 − 중앙값) × 0.25'),
+        find.text('보정값 = 최근 10분 중앙값 + (현재 심박 − 중앙값) × 0.25'),
         findsOneWidget,
       );
       expect(

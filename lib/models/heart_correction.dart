@@ -5,7 +5,7 @@ import 'vital_row.dart';
 enum HeartCorrection { raw, quarterSwing }
 
 const heartSwingFraction = 0.25;
-const heartMedianDuration = Duration(hours: 1);
+const heartMedianDuration = Duration(minutes: 10);
 
 bool validHeart(double? value) => value != null && value.isFinite && value != 0;
 
@@ -20,10 +20,10 @@ double heartRateForDisplay(
   return median! + (raw! - median) * heartSwingFraction;
 }
 
-/// The raw readings in [time - 1 hour, time). Call in timestamp order.
+/// The raw readings in [time - 10 minutes, time). Call in timestamp order.
 /// Keep equal-timestamp readings pending until a later time so they never
 /// affect one another. A sorted list makes the median constant-time and
-/// bounds insertion/removal work to the size of the rolling hour.
+/// bounds insertion/removal work to the size of the rolling window.
 class HeartMedianWindow {
   final _samples = Queue<({DateTime time, double heart})>();
   final _sorted = <double>[];

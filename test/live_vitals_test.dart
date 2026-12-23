@@ -186,7 +186,7 @@ void main() {
       final live = LiveVitalService('http://127.0.0.1:${server.port}');
       addTearDown(live.close);
       history = [
-        hubRow(ts: '2026-12-07 15:40:00', heart: 80),
+        hubRow(ts: '2026-12-07 16:30:00', heart: 80),
         hubRow(ts: '2026-12-07 16:39:59', heart: 80),
         hubRow(ts: '2026-12-07 16:40:00', heart: 110),
       ];
@@ -204,7 +204,7 @@ void main() {
         77.5,
       );
       expect(historyQueries.where((q) => q['step'] == '1'), hasLength(1));
-      expect(historyQueries.first['from'], '2026-12-07 15:40:00');
+      expect(historyQueries.first['from'], '2026-12-07 16:30:00');
       expect(historyQueries.first['to'], '2026-12-07 16:40:00');
       // A different bed with no earlier readings starts with its own raw value.
       history = [];

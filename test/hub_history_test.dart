@@ -70,17 +70,17 @@ void main() {
     );
 
     test(
-      'heart correction queries the prior hour at the selected step',
+      'heart correction queries the prior ten minutes at the selected step',
       () async {
         pages = [
-          ['08:00:00', '08:59:00', '09:00:00'],
+          ['08:50:00', '08:59:00', '09:00:00'],
         ];
         final result = await client.history(
           '201-1',
           _range(_at(9), _at(15)),
           includeHeartMedian: true,
         );
-        expect(queries.single['from'], '2024-02-29 08:00:00');
+        expect(queries.single['from'], '2024-02-29 08:50:00');
         expect(queries.single['step'], '60');
         expect(result.rows.single.recordedAt, _at(9));
         expect(result.rows.single.heartMedian, 70);
