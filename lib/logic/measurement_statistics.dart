@@ -129,9 +129,7 @@ class MeasurementHistory {
             readings.add((
               recordedAt: time,
               heart: heart,
-              rawHeart:
-                  heartCorrection == HeartCorrection.quarterSwing &&
-                      heart.isFinite
+              rawHeart: heartCorrection.corrected && heart.isFinite
                   ? row.heart
                   : null,
               breath: row.resp,

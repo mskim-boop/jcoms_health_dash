@@ -2,9 +2,27 @@ import 'dart:collection';
 
 import 'vital_row.dart';
 
-enum HeartCorrection { raw, quarterSwing }
+/// How much of the swing around the recent median is shown. [raw] keeps the
+/// full swing (100%), i.e. the radar's value as measured. The stored names
+/// stay stable because they are saved in monitor-settings.json.
+enum HeartCorrection {
+  quarterSwing(0.25),
+  halfSwing(0.5),
+  threeQuarterSwing(0.75),
+  raw(1.0);
 
-const heartSwingFraction = 0.25;
+  const HeartCorrection(this.fraction);
+
+  final double fraction;
+
+  bool get corrected => this != raw;
+
+  String get percent => '${(fraction * 100).round()}%';
+
+  static HeartCorrection fromName(Object? name) =>
+      values.firstWhere((c) => c.name == name, orElse: () => raw);
+}
+
 const heartMedianDuration = Duration(minutes: 10);
 
 bool validHeart(double? value) => value != null && value.isFinite && value != 0;
@@ -16,8 +34,8 @@ double heartRateForDisplay(
   double? median,
 }) {
   if (!validHeart(raw)) return double.nan;
-  if (correction == HeartCorrection.raw || !validHeart(median)) return raw!;
-  return median! + (raw! - median) * heartSwingFraction;
+  if (!correction.corrected || !validHeart(median)) return raw!;
+  return median! + (raw! - median) * correction.fraction;
 }
 
 /// The raw readings in [time - 10 minutes, time). Call in timestamp order.

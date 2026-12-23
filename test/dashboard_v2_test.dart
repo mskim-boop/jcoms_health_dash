@@ -74,7 +74,7 @@ void main() {
       await _tap(tester, find.byKey(const ValueKey('settings-menu-alert')));
       await _tap(
         tester,
-        find.byKey(const ValueKey('heart-correction-quarter')),
+        find.byKey(const ValueKey('heart-correction-quarterSwing')),
       );
       expect(
         find.byKey(const ValueKey('settings-dirty-alert')),
@@ -85,16 +85,16 @@ void main() {
       await tester.pumpAndSettle();
       expect(
         find.text(
-          '침대별 최근 10분 심박 중앙값을 기준으로 변동 폭을 25%로 줄입니다. 10분 기록이 없으면 원본값을 표시합니다.',
+          '침대별 최근 10분 심박 중앙값을 기준으로 변동 폭을 선택한 비율만큼 반영합니다. 10분 기록이 없으면 원본값을 표시합니다.',
         ),
         findsOneWidget,
       );
       expect(
-        find.text('보정값 = 최근 10분 중앙값 + (현재 심박 − 중앙값) × 0.25'),
+        find.text('보정값 = 최근 10분 중앙값 + (현재 심박 − 중앙값) × 반영 비율'),
         findsOneWidget,
       );
       expect(
-        find.text('예: 중앙값 80일 때 70 → 77.5 · 80 → 80.0 · 90 → 82.5 BPM'),
+        find.text('예: 중앙값 80, 현재 90일 때 25% → 82.5 · 50% → 85.0 · 75% → 87.5 · 100% → 90 BPM'),
         findsOneWidget,
       );
       await _captureHeart(tester, 'hrm-settings');

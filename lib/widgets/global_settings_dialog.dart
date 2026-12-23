@@ -1394,33 +1394,29 @@ class _GlobalSettingsState extends State<_GlobalSettings> {
           onChanged: (value) {
             if (value != null) _change(() => _heartCorrection = value);
           },
-          child: const Column(
+          child: Column(
             children: [
-              RadioListTile(
-                key: ValueKey('heart-correction-raw'),
-                value: HeartCorrection.raw,
-                dense: true,
-                contentPadding: EdgeInsets.zero,
-                title: Text('원본값 사용 (현재 방식, 기본)'),
-                subtitle: Text('레이더가 측정한 심박을 그대로 표시합니다.', style: _quiet),
-              ),
-              RadioListTile(
-                key: ValueKey('heart-correction-quarter'),
-                value: HeartCorrection.quarterSwing,
-                dense: true,
-                contentPadding: EdgeInsets.zero,
-                title: Text('25% 변동 폭 보정'),
-                subtitle: Text(
-                  '침대별 최근 10분 심박 중앙값을 기준으로 변동 폭을 25%로 줄입니다. 10분 기록이 없으면 원본값을 표시합니다.',
-                  style: _quiet,
+              for (final c in HeartCorrection.values)
+                RadioListTile(
+                  key: ValueKey('heart-correction-${c.name}'),
+                  value: c,
+                  dense: true,
+                  visualDensity: VisualDensity.compact,
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(
+                    c.corrected ? '${c.percent} 반영' : '100% 반영 · 원본값 사용 (기본)',
+                  ),
                 ),
-              ),
             ],
           ),
         ),
-        const Text('보정값 = 최근 10분 중앙값 + (현재 심박 − 중앙값) × 0.25', style: _quiet),
         const Text(
-          '예: 중앙값 80일 때 70 → 77.5 · 80 → 80.0 · 90 → 82.5 BPM',
+          '침대별 최근 10분 심박 중앙값을 기준으로 변동 폭을 선택한 비율만큼 반영합니다. 10분 기록이 없으면 원본값을 표시합니다.',
+          style: _quiet,
+        ),
+        const Text('보정값 = 최근 10분 중앙값 + (현재 심박 − 중앙값) × 반영 비율', style: _quiet),
+        const Text(
+          '예: 중앙값 80, 현재 90일 때 25% → 82.5 · 50% → 85.0 · 75% → 87.5 · 100% → 90 BPM',
           style: _quiet,
         ),
       ],

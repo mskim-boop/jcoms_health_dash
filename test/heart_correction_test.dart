@@ -66,7 +66,30 @@ void main() {
     expect(window.isEmpty, isTrue);
   });
 
-  test('settings serialize both modes and default legacy settings to raw', () {
+  test('each ratio keeps that share of the swing; 100% is the raw value', () {
+    final expected = {
+      HeartCorrection.quarterSwing: 82.5,
+      HeartCorrection.halfSwing: 85.0,
+      HeartCorrection.threeQuarterSwing: 87.5,
+      HeartCorrection.raw: 90.0,
+    };
+    expect(HeartCorrection.values.toSet(), expected.keys.toSet());
+    for (final MapEntry(key: mode, value: shown) in expected.entries) {
+      expect(heartRateForDisplay(90, mode, median: 80), closeTo(shown, 1e-10));
+      expect(heartRateForDisplay(90, mode), 90);
+      expect(mode.corrected, mode != HeartCorrection.raw);
+    }
+    // Earlier dashboards saved only 'raw' or 'quarterSwing'.
+    expect(
+      HeartCorrection.fromName('quarterSwing'),
+      HeartCorrection.quarterSwing,
+    );
+    expect(HeartCorrection.fromName('raw'), HeartCorrection.raw);
+    expect(HeartCorrection.fromName('unknown'), HeartCorrection.raw);
+    expect(HeartCorrection.fromName(null), HeartCorrection.raw);
+  });
+
+  test('settings serialize every mode and default legacy settings to raw', () {
     for (final mode in HeartCorrection.values) {
       final settings = MonitorSettings(heartCorrection: mode);
       expect(MonitorSettings.fromJson(settings.toJson()).heartCorrection, mode);

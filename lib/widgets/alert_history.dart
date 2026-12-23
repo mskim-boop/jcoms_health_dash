@@ -330,7 +330,7 @@ String _measurementText(
   HeartCorrection correction,
 ) => switch (alert.metric) {
   AlertMetric.heart =>
-    '심박 ${alert.value.toStringAsFixed(correction == HeartCorrection.quarterSwing ? 1 : 0)} BPM',
+    '심박 ${alert.value.toStringAsFixed(correction.corrected ? 1 : 0)} BPM',
   AlertMetric.respiration => '호흡 ${alert.value.toStringAsFixed(0)} RPM',
   AlertMetric.fall => '낙상 ${alert.level.fallAlertText}',
 };
@@ -348,20 +348,20 @@ String _journalReason(
     '낙상 의심',
   );
   final raw = entry['heartRaw'] as num?;
-  if (raw == null && correction == HeartCorrection.raw) return reason;
+  if (raw == null && !correction.corrected) return reason;
   return reason.replaceAllMapped(
     RegExp(r'(심박 (?:위험|주의) )([0-9]+(?:\.[0-9]+)?) BPM'),
     (match) {
       final heart = heartRateForDisplay(
         raw?.toDouble() ?? double.tryParse(match[2]!),
         correction,
-        median: correction == HeartCorrection.quarterSwing
+        median: correction.corrected
             ? (entry.containsKey('heartMedian')
                   ? (entry['heartMedian'] as num?)?.toDouble()
                   : journalHeartMedian?.call(entry))
             : null,
       );
-      final value = correction == HeartCorrection.quarterSwing && heart.isFinite
+      final value = correction.corrected && heart.isFinite
           ? heart.toStringAsFixed(1)
           : formatBedReading(heart);
       return '${match[1]}$value BPM';
